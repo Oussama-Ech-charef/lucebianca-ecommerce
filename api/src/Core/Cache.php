@@ -12,14 +12,17 @@ final class Cache
 {
     private string $cacheDir;
     private int $defaultTtl;
+    private int $maxEntries;
+    private const MAX_ENTRY_BYTES = 2_000_000;
 
-    public function __construct(?string $cacheDir = null, int $defaultTtl = 300)
+    public function __construct(?string $cacheDir = null, int $defaultTtl = 300, int $maxEntries = 1000)
     {
         $this->cacheDir = $cacheDir ?? __DIR__ . '/../../storage/cache';
-        $this->defaultTtl = $defaultTtl;
+        $this->defaultTtl = max(1, min(86400, $defaultTtl));
+        $this->maxEntries = max(10, min(10000, $maxEntries));
 
-        if (!is_dir($this->cacheDir)) {
-            @mkdir($this->cacheDir, 0755, true);
+        if (!is_dir($this->cacheDir) && !@mkdir($this->cacheDir, 0755, true) && !is_dir($this->cacheDir)) {
+            throw new \RuntimeException('Cache directory is unavailable.');
         }
     }
 
@@ -32,11 +35,15 @@ final class Cache
     {
         $file = $this->getFilePath($key);
 
-        if (!file_exists($file)) {
+        if (!is_file($file) || (($size = @filesize($file)) === false) || $size <= 0 || $size > self::MAX_ENTRY_BYTES) {
             return null;
         }
 
-        $data = @unserialize(file_get_contents($file), [
+        $raw = @file_get_contents($file);
+        if ($raw === false) {
+            return null;
+        }
+        $data = @unserialize($raw, [
             'allowed_classes' => [\App\Models\Product::class],
         ]);
 
@@ -62,7 +69,7 @@ final class Cache
      */
     public function set(string $key, $value, ?int $ttl = null): void
     {
-        $ttl = $ttl ?? $this->defaultTtl;
+        $ttl = max(1, min(86400, $ttl ?? $this->defaultTtl));
         $file = $this->getFilePath($key);
 
         $data = [
@@ -70,7 +77,35 @@ final class Cache
             'expires_at' => time() + $ttl,
         ];
 
-        @file_put_contents($file, serialize($data), LOCK_EX);
+        $payload = serialize($data);
+        if (strlen($payload) > self::MAX_ENTRY_BYTES) {
+            return;
+        }
+        $temporary = tempnam($this->cacheDir, '.cache-');
+        if ($temporary === false) {
+            return;
+        }
+        try {
+            if (file_put_contents($temporary, $payload, LOCK_EX) === false) {
+                return;
+            }
+            @chmod($temporary, 0600);
+            // A temporary-file rename prevents readers from seeing a partial
+            // serialization. On Windows a failed replacement degrades to a
+            // cache miss, never to an application write failure.
+            if (!@rename($temporary, $file)) {
+                @unlink($file);
+                if (!@rename($temporary, $file)) {
+                    return;
+                }
+            }
+            $temporary = null;
+            $this->sweep();
+        } finally {
+            if (is_string($temporary) && is_file($temporary)) {
+                @unlink($temporary);
+            }
+        }
     }
 
     /**
@@ -89,6 +124,32 @@ final class Cache
     {
         $files = glob($this->cacheDir . '/*.cache');
         foreach ($files as $file) {
+            @unlink($file);
+        }
+    }
+
+    /** Remove expired/corrupt entries and keep disk usage bounded. */
+    public function sweep(): void
+    {
+        $live = [];
+        foreach (glob($this->cacheDir . '/*.cache') ?: [] as $file) {
+            if (!is_file($file)) {
+                continue;
+            }
+            $raw = @file_get_contents($file);
+            $data = $raw === false ? false : @unserialize($raw, ['allowed_classes' => false]);
+            if (!is_array($data) || !isset($data['expires_at']) || !is_int($data['expires_at']) || $data['expires_at'] < time()) {
+                @unlink($file);
+                continue;
+            }
+            $mtime = @filemtime($file);
+            $live[$file] = $mtime === false ? 0 : $mtime;
+        }
+        if (count($live) <= $this->maxEntries) {
+            return;
+        }
+        asort($live, SORT_NUMERIC);
+        foreach (array_slice(array_keys($live), 0, count($live) - $this->maxEntries) as $file) {
             @unlink($file);
         }
     }
@@ -120,7 +181,7 @@ final class Cache
      */
     private function getFilePath(string $key): string
     {
-        $hash = md5($key);
+        $hash = hash('sha256', $key);
         return $this->cacheDir . '/' . $hash . '.cache';
     }
 }
