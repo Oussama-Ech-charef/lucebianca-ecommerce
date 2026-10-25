@@ -20,7 +20,7 @@ use App\Core\InvalidCredentialsException;
  * the API additionally checks `aud` against it so tokens issued to another
  * Google client are rejected.
  */
-final class GoogleOAuthService
+final class GoogleOAuthService implements GoogleIdentityVerifier
 {
     private const TOKENINFO_URL = 'https://oauth2.googleapis.com/tokeninfo';
 

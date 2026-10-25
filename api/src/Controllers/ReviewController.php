@@ -49,6 +49,11 @@ final class ReviewController extends Controller
         if (($claims['role'] ?? '') !== 'user') {
             $this->error('Only customers can submit reviews.', 403);
         }
+        try {
+            Auth::assertCustomerSession($claims);
+        } catch (\App\Core\InvalidCredentialsException) {
+            $this->error('Your session has ended. Please sign in again.', 401);
+        }
 
         $userId = (int) $claims['sub'];
         // Email-verification policy (enforced server-side): only verified

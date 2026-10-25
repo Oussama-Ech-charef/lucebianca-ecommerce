@@ -4,9 +4,11 @@ namespace App\Services;
 
 use App\Core\Auth;
 use App\Core\ConflictException;
+use App\Core\Database;
 use App\Core\Env;
 use App\Core\ErrorLogger;
 use App\Core\InvalidCredentialsException;
+use App\Core\RateLimiter;
 use App\Core\ValidationException;
 use App\Core\Validator;
 use App\Models\User;
@@ -18,7 +20,7 @@ use App\Repositories\UserRepository;
  *
  * Implements registration (password_hash, duplicate-email guard), login
  * (password_verify + JWT + refresh token issuance) and Google OAuth
- * (create-or-link by verified email). Password rule: MIN_PASSWORD_LENGTH = 8 —
+ * (new identities or explicit authenticated linking). Password rule: MIN_PASSWORD_LENGTH = 8 —
  * a reasonable floor for this store's audience, enforced server-side here.
  *
  * Phase 16 (email verification): a verification link is emailed to new
@@ -37,14 +39,14 @@ final class AuthService
 
     private UserRepository $users;
     private RefreshTokenRepository $refreshTokens;
-    private GoogleOAuthService $google;
+    private GoogleIdentityVerifier $google;
     private EmailService $email;
 
-    public function __construct()
+    public function __construct(?GoogleIdentityVerifier $google = null)
     {
         $this->users         = new UserRepository();
         $this->refreshTokens = new RefreshTokenRepository();
-        $this->google        = new GoogleOAuthService();
+        $this->google        = $google ?? new GoogleOAuthService();
         $this->email         = new EmailService();
     }
 
@@ -133,23 +135,23 @@ final class AuthService
             throw new ValidationException($errors);
         }
 
-        $user = $this->users->findByEmail(strtolower(trim($email)));
-
-        if ($user === null || !password_verify($password, $user->passwordHash)) {
-            throw new InvalidCredentialsException('Invalid credentials.');
-        }
-
-        return $this->issueTokenPair($user->id);
+        return $this->transactional(function () use ($email, $password): array {
+            // Serialize password verification and issuance with password reset.
+            $user = $this->users->findByEmail(strtolower(trim($email)), true);
+            if ($user === null || !password_verify($password, $user->passwordHash)) {
+                throw new InvalidCredentialsException('Invalid credentials.');
+            }
+            return $this->issueTokenPair($user->id);
+        });
     }
 
     /**
      * Register/log in a user from a verified Google ID token.
      *
-     * Create-or-link by email: Google has already verified the account, so
-     * an existing user with the same email is linked (their google_id is set)
-     * rather than rejected, and a brand-new email creates a user with an
-     * unusable random password hash (password_hash stays NOT NULL; a Google
-     * user has no password, so password_verify() always fails for them).
+     * New Google identities create a verified account with a random password.
+     * An email collision never grants a local account: linking requires an
+     * authenticated session for that same customer. The credential epoch is
+     * checked again under the user lock after provider verification.
      *
      * @param string $idToken The JWT returned by Google Identity Services.
      *
@@ -158,35 +160,48 @@ final class AuthService
      *
      * @return array{token: string, refresh_token: string, user: array} Auth payload.
      */
-    public function loginWithGoogle(string $idToken): array
+    public function loginWithGoogle(string $idToken, ?int $authenticatedCustomerId = null, ?int $credentialVersion = null): array
     {
         $claims = $this->google->verifyIdToken($idToken);
-
-        $user = $this->users->findByGoogleId($claims['sub']);
-
-        if ($user === null) {
-            $user = $this->users->findByEmail($claims['email']);
-
+        return $this->transactional(function () use ($claims, $authenticatedCustomerId, $credentialVersion): array {
+            $user = $this->users->findByGoogleId($claims['sub'], true);
             if ($user === null) {
-                // No usable password for a Google-only account.
-                $passwordHash = password_hash(bin2hex(random_bytes(16)), PASSWORD_DEFAULT);
-                $userId = $this->users->create(
-                    $claims['name'] ?? $this->defaultNameFromEmail($claims['email']),
-                    $claims['email'],
-                    $passwordHash,
-                    null,
-                    $claims['sub'],
-                    true
-                );
-                $user = $this->users->findById($userId);
-            } elseif ($user->googleId === null) {
-                // Existing email/password user signs in with Google — link it.
-                $this->users->linkGoogle($user->id, $claims['sub']);
-            }
-        }
+                $user = $this->users->findByEmail($claims['email'], true);
+                if ($user === null) {
+                    if ($authenticatedCustomerId !== null) {
+                        throw new ConflictException('Choose the Google account matching your current account email.');
+                    }
+                    $userId = $this->users->create(
+                        $claims['name'] ?? $this->defaultNameFromEmail($claims['email']),
+                        $claims['email'],
+                        password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT),
+                        null,
+                        $claims['sub'],
+                        true
+                    );
+                    return $this->issueTokenPair($userId);
+                }
 
-        /** @var User $user A row must exist after the create/lookup above. */
-        return $this->issueTokenPair($user->id);
+                // A provider-verified email does not prove ownership of an
+                // existing local login. Require both identities before linking.
+                if ($authenticatedCustomerId !== $user->id) {
+                    throw new ConflictException('Sign in to your existing account before linking Google. You can reset your password if needed.');
+                }
+                if ($credentialVersion !== null && $credentialVersion !== $user->credentialVersion) {
+                    throw new InvalidCredentialsException('Your session has ended. Please sign in again.');
+                }
+                if ($user->googleId !== null && $user->googleId !== $claims['sub']) {
+                    throw new ConflictException('This account is already linked to a different Google account.');
+                }
+                $this->users->linkGoogle($user->id, $claims['sub']);
+            } elseif ($authenticatedCustomerId !== null && $authenticatedCustomerId !== $user->id) {
+                throw new ConflictException('This Google account belongs to a different customer account.');
+            } elseif ($credentialVersion !== null && $credentialVersion !== $user->credentialVersion) {
+                throw new InvalidCredentialsException('Your session has ended. Please sign in again.');
+            }
+
+            return $this->issueTokenPair($user->id);
+        });
     }
 
     /**
@@ -234,8 +249,8 @@ final class AuthService
      *
      * Anti-enumeration: the response is identical whether the email exists,
      * is already verified, or is unknown — only a real, unverified account
-     * gets a fresh link (the old token is overwritten, so a stale link dies
-     * immediately). The send itself is best-effort like registration.
+     * receives a link, subject to an address cooldown and route IP budget.
+     * Still-valid links remain stable. Sending is best-effort like registration.
      *
      * @throws ValidationException When the email is missing/invalid.
      */
@@ -255,8 +270,16 @@ final class AuthService
             return;
         }
 
-        $token = $this->newVerificationToken();
-        $this->users->setEmailVerification($user->id, $token, $this->verificationExpiry());
+        // Keep still-valid links stable. The address budget supplements the
+        // route's IP limit without revealing whether a mailbox is registered.
+        $limiter = new RateLimiter('verification_email', 1, 60);
+        if (!$limiter->attempt(hash('sha256', strtolower(trim($email))))) {
+            return;
+        }
+        if ($user->emailVerificationToken === null || $user->emailVerificationExpiresAt === null
+            || strtotime($user->emailVerificationExpiresAt) <= time()) {
+            $this->users->setEmailVerification($user->id, $this->newVerificationToken(), $this->verificationExpiry());
+        }
 
         try {
             $user = $this->users->findById($user->id);
@@ -299,18 +322,15 @@ final class AuthService
             throw new InvalidCredentialsException('Invalid or expired refresh token.');
         }
 
-        // Rotate: the presented token is single-use — revoke it and issue
-        // a fresh access + refresh pair.
-        $this->refreshTokens->revoke($hash);
-
-        try {
-            return $this->issueTokenPair((int) $row['user_id']);
-        } catch (\Throwable $e) {
-            // If the new pair cannot be issued, restore the old token so the
-            // client can retry instead of being locked out.
-            $this->refreshTokens->create((int) $row['user_id'], $hash, $row['expires_at']);
-            throw $e;
-        }
+        return $this->transactional(function () use ($hash, $row): array {
+            // All session-changing flows lock the principal before token rows.
+            $user = $this->users->findById((int) $row['user_id'], true);
+            if ($user === null || $this->refreshTokens->findActive($hash, true) === null
+                || !$this->refreshTokens->revokeActive($hash)) {
+                throw new InvalidCredentialsException('Invalid or expired refresh token.');
+            }
+            return $this->issueTokenPair($user->id);
+        });
     }
 
     /**
@@ -352,27 +372,22 @@ final class AuthService
      */
     private function issueTokenPair(int $userId): array
     {
-        $accessTtl  = (int) Env::get('JWT_TTL_SECONDS', 3600);
-        $refreshTtl = (int) Env::get('JWT_REFRESH_TTL_SECONDS', 604800);
-
-        // Access token: short-lived JWT (stateless).
-        $accessToken = Auth::issue($userId, 'user', $accessTtl);
-
-        // Refresh token: 48 random bytes base64url-encoded (well above the
-        // required 32). Only its SHA-256 hash is persisted — never the raw value.
-        $refreshToken = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
-        $expiresAt    = date('Y-m-d H:i:s', time() + $refreshTtl);
-
-        $this->refreshTokens->create($userId, $this->hashToken($refreshToken), $expiresAt);
-
-        /** @var User $user The user was just created/verified, so a row must exist. */
-        $user = $this->users->findById($userId);
-
-        return [
-            'token'         => $accessToken,
-            'refresh_token' => $refreshToken,
-            'user'          => $user->toArray(),
-        ];
+        return $this->transactional(function () use ($userId): array {
+            $user = $this->users->findById($userId, true);
+            if ($user === null) {
+                throw new InvalidCredentialsException('Account not found.');
+            }
+            $accessTtl  = (int) Env::get('JWT_TTL_SECONDS', 3600);
+            $refreshTtl = (int) Env::get('JWT_REFRESH_TTL_SECONDS', 604800);
+            $refreshToken = rtrim(strtr(base64_encode(random_bytes(48)), '+/', '-_'), '=');
+            $expiresAt = date('Y-m-d H:i:s', time() + $refreshTtl);
+            $this->refreshTokens->create($userId, $this->hashToken($refreshToken), $expiresAt);
+            return [
+                'token' => Auth::issue($userId, 'user', $accessTtl, null, $user->credentialVersion),
+                'refresh_token' => $refreshToken,
+                'user' => $user->toArray(),
+            ];
+        });
     }
 
     /**
@@ -482,13 +497,46 @@ final class AuthService
             throw new ValidationException($errors);
         }
         $hash = hash('sha256', $token);
-        $user = $this->users->findByPasswordResetHash($hash);
-        if ($user === null || $user->passwordResetExpiresAt === null || strtotime($user->passwordResetExpiresAt) < time()) {
+        // Resolve the principal without locking the mutable reset-hash index.
+        // Competing resets then serialize on the stable primary key instead
+        // of deadlocking as they both remove the same secondary-index entry.
+        $owner = $this->users->findByPasswordResetHash($hash);
+        if ($owner === null) {
             throw new InvalidCredentialsException('This reset link is invalid or has expired. Request a new one.');
         }
-        $this->users->updatePasswordHash($user->id, password_hash($newPassword, PASSWORD_DEFAULT));
-        // Single-use invalidation + revoke all refresh tokens (session revocation).
-        $this->users->clearPasswordReset($user->id);
-        $this->refreshTokens->revokeAllForUser($user->id);
+        // Hash outside the lock; the token is revalidated under the row lock.
+        $passwordHash = password_hash($newPassword, PASSWORD_DEFAULT);
+        $this->transactional(function () use ($hash, $passwordHash, $owner): void {
+            $user = $this->users->findById($owner->id, true);
+            if ($user === null || $user->passwordResetHash === null || !hash_equals($user->passwordResetHash, $hash)
+                || $user->passwordResetExpiresAt === null
+                || strtotime($user->passwordResetExpiresAt) <= time()
+                || !$this->users->consumePasswordReset($user->id, $hash, $passwordHash)) {
+                throw new InvalidCredentialsException('This reset link is invalid or has expired. Request a new one.');
+            }
+            $this->refreshTokens->revokeAllForUser($user->id);
+        });
+    }
+
+    /** Join an owning service transaction, or create one for this operation. */
+    private function transactional(callable $operation): mixed
+    {
+        $pdo = Database::get();
+        $ownsTransaction = !$pdo->inTransaction();
+        if ($ownsTransaction) {
+            $pdo->beginTransaction();
+        }
+        try {
+            $result = $operation();
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
+            return $result;
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
     }
 }

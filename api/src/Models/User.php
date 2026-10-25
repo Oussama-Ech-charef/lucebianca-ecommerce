@@ -22,7 +22,8 @@ final class User
         public ?string $emailVerificationToken = null,
         public ?string $emailVerificationExpiresAt = null,
         public ?string $passwordResetHash = null,
-        public ?string $passwordResetExpiresAt = null
+        public ?string $passwordResetExpiresAt = null,
+        public int $credentialVersion = 0
     ) {
     }
 
@@ -43,7 +44,8 @@ final class User
             $row['email_verification_token'] ?? null,
             $row['email_verification_expires_at'] ?? null,
             $row['password_reset_hash'] ?? null,
-            $row['password_reset_expires_at'] ?? null
+            $row['password_reset_expires_at'] ?? null,
+            (int) ($row['credential_version'] ?? 0)
         );
     }
 
@@ -58,6 +60,7 @@ final class User
             'email'          => $this->email,
             'phone'          => $this->phone,
             'email_verified' => $this->emailVerified,
+            'google_linked'  => $this->googleId !== null,
             'created_at'     => $this->createdAt,
         ];
     }

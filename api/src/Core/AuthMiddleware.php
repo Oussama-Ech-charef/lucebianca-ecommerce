@@ -55,6 +55,14 @@ final class AuthMiddleware implements Middleware
             Response::error('Insufficient permissions.', 403, [], $requestId);
         }
 
+        if (($claims['role'] ?? '') === 'user') {
+            try {
+                Auth::assertCustomerSession($claims);
+            } catch (InvalidCredentialsException) {
+                Response::error('Your session has ended. Please sign in again.', 401);
+            }
+        }
+
         // Admin access tokens are bound to a live server-side session row.
         // Password changes revoke every admin_refresh_tokens row for the
         // account, so this check invalidates already-issued access tokens as

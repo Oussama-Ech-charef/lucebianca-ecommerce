@@ -96,6 +96,11 @@ final class WishlistController extends Controller
         if (($claims['role'] ?? '') !== 'user') {
             $this->error('Only customers can use wishlist.', 403);
         }
+        try {
+            Auth::assertCustomerSession($claims);
+        } catch (\App\Core\InvalidCredentialsException) {
+            $this->error('Your session has ended. Please sign in again.', 401);
+        }
 
         return (int) $claims['sub'];
     }

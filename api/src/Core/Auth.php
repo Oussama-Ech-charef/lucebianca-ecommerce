@@ -28,10 +28,12 @@ final class Auth
      *                            the "sid" claim. Admin access tokens use the
      *                            admin_refresh_tokens row so a revoked session
      *                            also invalidates the access token.
+     * @param int|null $credentialVersion Customer credential epoch; missing
+     *                                   legacy claims represent version zero.
      *
      * @return string The signed token.
      */
-    public static function issue(int $userId, string $role = 'user', int $ttl = 3600, ?int $sessionId = null): string
+    public static function issue(int $userId, string $role = 'user', int $ttl = 3600, ?int $sessionId = null, ?int $credentialVersion = null): string
     {
         $now = time();
         $payload = [
@@ -42,6 +44,12 @@ final class Auth
         ];
         if ($sessionId !== null) {
             $payload['sid'] = $sessionId;
+        }
+        if ($credentialVersion !== null) {
+            if ($role !== 'user' || $credentialVersion < 0) {
+                throw new \InvalidArgumentException('Invalid customer credential version.');
+            }
+            $payload['cv'] = $credentialVersion;
         }
 
         return self::sign($payload);
@@ -105,8 +113,49 @@ final class Auth
         if ($exp < $now) {
             throw new \RuntimeException('Token has expired.');
         }
+        if (array_key_exists('cv', $claims) && (!is_int($claims['cv']) || $claims['cv'] < 0)) {
+            throw new \RuntimeException('Invalid token credential version.');
+        }
 
         return $claims;
+    }
+
+    /** Verifies customer identity and its current credential epoch. */
+    public static function verifyCustomer(string $token): array
+    {
+        try {
+            $claims = self::verify($token);
+        } catch (\RuntimeException $e) {
+            throw new InvalidCredentialsException('Invalid or expired token.', 0, $e);
+        }
+        self::assertCustomerSession($claims);
+        return $claims;
+    }
+
+    /**
+     * Legacy tokens map to version zero so the additive migration preserves
+     * existing sessions until the first password reset. Database failures
+     * never silently accept a token.
+     *
+     * @param array<string, mixed> $claims Cryptographically verified claims.
+     */
+    public static function assertCustomerSession(array $claims): void
+    {
+        if (($claims['role'] ?? null) !== 'user') {
+            throw new InvalidCredentialsException('A customer session is required.');
+        }
+        $version = $claims['cv'] ?? 0;
+        if (!is_int($version) || $version < 0) {
+            throw new InvalidCredentialsException('Invalid token credential version.');
+        }
+        $stmt = Database::get()->prepare('SELECT credential_version FROM users WHERE id = :id LIMIT 1');
+        $stmt->bindValue(':id', (int) ($claims['sub'] ?? 0), \PDO::PARAM_INT);
+        $stmt->execute();
+        $current = $stmt->fetchColumn();
+        $stmt->closeCursor();
+        if ($current === false || (int) $current !== $version) {
+            throw new InvalidCredentialsException('Your session has ended. Please sign in again.');
+        }
     }
 
     /**

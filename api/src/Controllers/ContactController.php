@@ -56,7 +56,7 @@ final class ContactController extends Controller
         $token = $request->bearerToken();
         if ($token !== null) {
             try {
-                $claims = Auth::verify($token);
+                $claims = Auth::verifyCustomer($token);
                 if (($claims['role'] ?? '') === 'user' && isset($claims['sub'])) {
                     $userRepo = new UserRepository();
                     $user = $userRepo->findById((int) $claims['sub']);
@@ -64,7 +64,7 @@ final class ContactController extends Controller
                         $authenticatedUser = $user;
                     }
                 }
-            } catch (\RuntimeException) {
+            } catch (\App\Core\InvalidCredentialsException) {
                 // Invalid/expired token — fall through to guest handling
             }
         }

@@ -16,9 +16,9 @@ final class UserRepository extends Repository
     /**
      * Finds a user by primary key (used after insert to load the fresh row).
      */
-    public function findById(int $id): ?User
+    public function findById(int $id, bool $forUpdate = false): ?User
     {
-        $stmt = $this->db->prepare('SELECT * FROM users WHERE id = :id LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM users WHERE id = :id LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
         $stmt->execute();
 
@@ -30,9 +30,9 @@ final class UserRepository extends Repository
     /**
      * Finds a user by email (used by login + Google OAuth matching).
      */
-    public function findByEmail(string $email): ?User
+    public function findByEmail(string $email, bool $forUpdate = false): ?User
     {
-        $stmt = $this->db->prepare('SELECT * FROM users WHERE email = :email LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM users WHERE email = :email LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':email', $email);
         $stmt->execute();
 
@@ -44,9 +44,9 @@ final class UserRepository extends Repository
     /**
      * Finds a user by their Google account id (Google OAuth re-login).
      */
-    public function findByGoogleId(string $googleId): ?User
+    public function findByGoogleId(string $googleId, bool $forUpdate = false): ?User
     {
-        $stmt = $this->db->prepare('SELECT * FROM users WHERE google_id = :google_id LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM users WHERE google_id = :google_id LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':google_id', $googleId);
         $stmt->execute();
 
@@ -142,14 +142,18 @@ final class UserRepository extends Repository
     }
 
     /**
-     * Attaches a Google account id to an existing user (create-or-link by
-     * email: a user who first registered with a password then signs in with
-     * Google keeps their account and gains Google login).
+     * Attaches a Google identity after the service proves both the current
+     * customer session and provider identity while holding this user's lock.
      */
     public function linkGoogle(int $userId, string $googleId): void
     {
         $stmt = $this->db->prepare(
-            'UPDATE users SET google_id = :google_id WHERE id = :id'
+            'UPDATE users
+                SET google_id = :google_id,
+                    email_verified = 1,
+                    email_verification_token = NULL,
+                    email_verification_expires_at = NULL
+              WHERE id = :id AND google_id IS NULL'
         );
         $stmt->bindValue(':google_id', $googleId);
         $stmt->bindValue(':id', $userId, \PDO::PARAM_INT);
@@ -159,10 +163,10 @@ final class UserRepository extends Repository
     /**
      * Finds a user by their password-reset token hash (single-use lookup).
      */
-    public function findByPasswordResetHash(string $hash): ?User
+    public function findByPasswordResetHash(string $hash, bool $forUpdate = false): ?User
     {
         $stmt = $this->db->prepare(
-            'SELECT * FROM users WHERE password_reset_hash = :hash LIMIT 1'
+            'SELECT * FROM users WHERE password_reset_hash = :hash LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $stmt->bindValue(':hash', $hash);
         $stmt->execute();
@@ -216,6 +220,24 @@ final class UserRepository extends Repository
         $stmt->bindValue(':hash', $hash);
         $stmt->bindValue(':id', $userId, \PDO::PARAM_INT);
         $stmt->execute();
+    }
+
+    /** Consumes a locked reset token while advancing the access-token epoch. */
+    public function consumePasswordReset(int $userId, string $resetHash, string $passwordHash): bool
+    {
+        $stmt = $this->db->prepare(
+            'UPDATE users
+                SET password_hash = :password_hash,
+                    password_reset_hash = NULL,
+                    password_reset_expires_at = NULL,
+                    credential_version = credential_version + 1
+              WHERE id = :id AND password_reset_hash = :reset_hash'
+        );
+        $stmt->bindValue(':password_hash', $passwordHash);
+        $stmt->bindValue(':reset_hash', $resetHash);
+        $stmt->bindValue(':id', $userId, \PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->rowCount() === 1;
     }
 
     /**

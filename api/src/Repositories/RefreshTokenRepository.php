@@ -49,14 +49,14 @@ class RefreshTokenRepository extends Repository
      *
      * @return array|null The matching row, or null when unknown/invalid.
      */
-    public function findActive(string $tokenHash): ?array
+    public function findActive(string $tokenHash, bool $forUpdate = false): ?array
     {
         $stmt = $this->db->prepare(
             "SELECT * FROM {$this->table}
              WHERE token_hash = :token_hash
                AND revoked_at IS NULL
                AND expires_at > NOW()
-             LIMIT 1"
+             LIMIT 1" . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $stmt->bindValue(':token_hash', $tokenHash);
         $stmt->execute();
@@ -76,6 +76,21 @@ class RefreshTokenRepository extends Repository
         );
         $stmt->bindValue(':token_hash', $tokenHash);
         $stmt->execute();
+    }
+
+    /** Atomically consumes an active token; the caller owns its transaction. */
+    public function revokeActive(string $tokenHash): bool
+    {
+        $stmt = $this->db->prepare(
+            "UPDATE {$this->table}
+                SET revoked_at = NOW()
+              WHERE token_hash = :token_hash
+                AND revoked_at IS NULL
+                AND expires_at > NOW()"
+        );
+        $stmt->bindValue(':token_hash', $tokenHash);
+        $stmt->execute();
+        return $stmt->rowCount() === 1;
     }
 
     /**

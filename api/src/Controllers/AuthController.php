@@ -133,8 +133,9 @@ final class AuthController extends Controller
      *
      * Body: {"id_token": "<JWT from Google Identity Services>"}. The token is
      * verified server-side (signature via Google + aud/iss/exp/email checks in
-     * App\Services\GoogleOAuthService) and the account is created or linked by
-     * verified email, then the standard JWT + refresh token pair is issued.
+     * App\Services\GoogleOAuthService). New identities create an account;
+     * linking an existing email requires that customer's current Bearer
+     * session. Email-only collisions return 409 without changing the account.
      *
      * @return never 200 with the auth payload, 422 on a missing token,
      *               401 on an invalid/rejected token, 502 when Google is
@@ -142,12 +143,26 @@ final class AuthController extends Controller
      */
     public function google(Request $request): never
     {
+        $customerId = null;
+        $credentialVersion = null;
+        $bearer = $request->bearerToken();
+        if ($bearer !== null) {
+            try {
+                $customer = \App\Core\Auth::verifyCustomer($bearer);
+            } catch (InvalidCredentialsException) {
+                $this->error('Your session has ended. Please sign in again before linking Google.', 401);
+            }
+            $customerId = (int) $customer['sub'];
+            $credentialVersion = (int) ($customer['cv'] ?? 0);
+        }
         try {
-            $payload = $this->auth->loginWithGoogle((string) $request->input('id_token', ''));
+            $payload = $this->auth->loginWithGoogle((string) $request->input('id_token', ''), $customerId, $credentialVersion);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         } catch (InvalidCredentialsException $e) {
             $this->error($e->getMessage(), 401);
+        } catch (ConflictException $e) {
+            $this->error($e->getMessage(), 409);
         } catch (\RuntimeException $e) {
             $this->error('Google sign-in is temporarily unavailable. Please try again.', 502);
         }
