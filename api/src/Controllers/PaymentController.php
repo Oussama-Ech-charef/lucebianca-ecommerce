@@ -8,6 +8,11 @@ use App\Core\Request;
 use App\Core\ValidationException;
 use App\Services\OrderService;
 use App\Services\PaymentService;
+use App\Services\StripePaymentService;
+use App\Services\StripeSessionReconciler;
+use App\Repositories\PaymentAttemptRepository;
+use App\Core\Env;
+use App\Models\Order;
 
 /**
  * PaymentController — CMI/Payzone card payment integration.
@@ -89,25 +94,16 @@ final class PaymentController extends Controller
             $this->error('This order was cancelled. Please place a new order.', 409);
         }
 
-        // Retry after a failure released the reservation: re-reserve stock
-        // atomically when every line is still available, else a clear 409.
-        if ($order->paymentStatus === 'failed') {
-            try {
-                $this->orders->reacquireInventoryForRetry($orderIdInt);
-            } catch (\App\Core\ConflictException $e) {
-                $this->error($e->getMessage(), 409);
-            }
+        $latest = (new PaymentAttemptRepository())->latestForOrder($orderIdInt, false);
+        $provider = $order->paymentStatus === 'pending' && ($latest['status'] ?? null) === 'pending'
+            ? $latest['provider'] : Env::get('PAYMENT_PROVIDER', 'stripe');
+        if ($provider === 'stripe') {
+            $this->initiateStripe($order, $request);
         }
 
         try {
-            $paymentData = $this->gateway()->initiatePayment(
-                (int) $orderId,
-                $order->totalAmount,
-                '504', // MAD currency code
-                $email,
-                $order->lookupToken,
-                null // return-URL base comes from CMI_RETURN_URL (see PaymentService)
-            );
+            $gateway = $this->gateway();
+            $gateway->assertCanInitiate();
         } catch (\RuntimeException $e) {
             // Gateway misconfigured in production — needs operator action.
             ErrorLogger::logEvent('warning', 'Payment initiation failed: gateway not configured', $request, [
@@ -115,6 +111,16 @@ final class PaymentController extends Controller
             ]);
             $this->error('Payment gateway is not configured. Please contact support.', 503);
         }
+
+        try {
+            $attempt = $this->orders->beginCardPaymentAttempt($orderIdInt);
+        } catch (\App\Core\ConflictException $e) {
+            $this->error($e->getMessage(), 409);
+        }
+        $paymentData = $gateway->initiatePayment(
+            $orderIdInt, $order->totalAmount, '504', $email, $order->lookupToken,
+            null, $attempt['reference']
+        );
 
         ErrorLogger::logEvent('info', 'Payment initiated', $request, [
             'order_id' => $orderIdInt,
@@ -200,31 +206,22 @@ final class PaymentController extends Controller
             $this->error('Payment amount mismatch.', 400);
         }
 
-        // State transitions run inside atomic service methods (locked row +
-        // conditional inventory-release claim in one transaction):
-        //  - paid: allowed only from pending on an unreleased, uncancelled
-        //    order; replays return the paid order (200); late successes
-        //    after failure/cancellation/expiry are 409, never paid.
-        //  - failed: allowed from pending (even on a concurrently cancelled
-        //    order — the payment truth is recorded while the stock claim
-        //    stays idempotent); replays return the failed order (200).
+        $attempt = (new \App\Repositories\PaymentAttemptRepository())->findByReference((string) $result['reference'], false);
+        if ($attempt !== null && ($attempt['provider'] !== 'cmi' || (int) $attempt['order_id'] !== $existing->id
+            || number_format((float) $attempt['amount'], 2, '.', '') !== $received
+            || $attempt['currency'] !== $result['currency'])) {
+            $this->error('Payment attempt does not match the order.', 400);
+        }
+
+        // The service locks order then attempt and distinguishes old replays
+        // from outcomes for the current retry. Order state alone cannot do so.
         $target = $result['status']; // 'paid' or 'failed'
         try {
-            $order = $target === 'paid'
-                ? $this->orders->markCardPaymentPaid($result['order_id'])
-                : $this->orders->markCardPaymentFailed($result['order_id']);
+            $order = $this->orders->applyCardPaymentResult(
+                $result['order_id'], (string) $result['reference'], $target, $result['transaction_id']
+            );
         } catch (\App\Core\ConflictException $e) {
-            // Genuine replays never throw (the service returns the already
-            // terminal order unchanged) — anything thrown here is a real
-            // conflict (late paid after release/cancel, paid→failed, ...).
-            // Re-read once: if the stored state already equals the callback
-            // target, treat the duplicate delivery as acknowledged.
-            $fresh = $this->orders->getOrder($result['order_id']);
-            if ($fresh !== null && $fresh->paymentStatus === $target) {
-                $order = $fresh;
-            } else {
-                $this->error($e->getMessage(), 409);
-            }
+            $this->error($e->getMessage(), 409);
         }
 
         if ($order === null) {
@@ -277,6 +274,24 @@ final class PaymentController extends Controller
             $this->error('Order not found.', 404);
         }
 
+        $attempt = (new PaymentAttemptRepository())->latestForOrder($orderId, false);
+        if ($order->paymentStatus === 'pending' && ($attempt['provider'] ?? null) === 'stripe'
+            && is_string($attempt['provider_reference'])) {
+            $session = null;
+            try {
+                $session = (new StripePaymentService())->retrieveCheckoutSession($attempt['provider_reference']);
+            } catch (\RuntimeException) {
+                ErrorLogger::logEvent('warning', 'Stripe status refresh unavailable', $request, ['order_id' => $orderId]);
+            }
+            if ($session !== null) {
+                try {
+                    $order = (new StripeSessionReconciler())->reconcileVerifiedSession($session) ?? $order;
+                } catch (\InvalidArgumentException) {
+                    $this->error('Payment verification is temporarily unavailable.', 502);
+                }
+            }
+        }
+
         $this->json([
             'data' => [
                 'order_id' => $order->id,
@@ -286,6 +301,11 @@ final class PaymentController extends Controller
                 'subtotal_amount' => $order->subtotalAmount,
                 'shipping_cost' => $order->shippingCost,
                 'status' => $order->status,
+                'inventory_reserved' => $order->inventoryReleasedAt === null,
+                'can_retry' => $order->paymentMethod === 'card' && $order->status === 'pending'
+                    && $order->paymentStatus === 'failed' && $order->inventoryReleasedAt !== null
+                    && !(new \App\Repositories\OrderRepository())->hasPaymentReconciliation($orderId),
+                'reconciliation_required' => (new \App\Repositories\OrderRepository())->hasPaymentReconciliation($orderId),
             ],
         ]);
     }
@@ -310,10 +330,45 @@ final class PaymentController extends Controller
         $cardEnabled = $enabled !== '0';
         $cardConfigured = \App\Services\PaymentService::isConfigured();
         $this->json(['data' => [
+            'provider' => Env::get('PAYMENT_PROVIDER', 'stripe'),
             'card_enabled' => $cardEnabled,
             'card_configured' => $cardConfigured,
             'card_available' => $cardEnabled && $cardConfigured,
         ]]);
+    }
+
+    private function initiateStripe(Order $order, Request $request): never
+    {
+        $stripe = new StripePaymentService();
+        try {
+            $stripe->assertCanInitiate();
+        } catch (\RuntimeException) {
+            $this->error('Card payment is not configured. Please contact support.', 503);
+        }
+        try {
+            $attempt = $this->orders->beginCardPaymentAttempt($order->id);
+        } catch (\App\Core\ConflictException $e) {
+            $this->error($e->getMessage(), 409);
+        }
+        try {
+            $session = $stripe->createCheckoutSession($order, $attempt);
+        } catch (\RuntimeException | \InvalidArgumentException) {
+            ErrorLogger::logEvent('warning', 'Stripe Checkout initiation unavailable', $request, ['order_id' => $order->id]);
+            $this->error('Could not start card payment. Please retry from your payment page.', 502);
+        }
+        (new PaymentAttemptRepository())->bindProviderReference($attempt['reference'], $session['id'], $session['expires_at'] ?? null);
+        $fresh = $this->orders->getOrder($order->id);
+        if (($session['status'] ?? '') !== 'open') {
+            (new StripeSessionReconciler())->reconcileVerifiedSession($session);
+        }
+        if (($session['status'] ?? '') !== 'open' || $fresh === null || $fresh->status === 'cancelled'
+            || $fresh->paymentStatus !== 'pending' || $fresh->inventoryReleasedAt !== null) {
+            $query = $order->lookupToken !== null ? '?token=' . rawurlencode($order->lookupToken) : '';
+            $redirect = rtrim((string) Env::get('SITE_URL'), '/') . '/payment/' . $order->id . $query;
+        } else {
+            $redirect = $session['url'];
+        }
+        $this->json(['data' => ['provider' => 'stripe', 'redirect_url' => $redirect, 'session_id' => $session['id']]]);
     }
 
     private function extractLookupToken(Request $request): ?string
@@ -341,8 +396,8 @@ final class PaymentController extends Controller
             return null;
         }
         try {
-            $claims = Auth::verify($token);
-        } catch (\RuntimeException) {
+            $claims = Auth::verifyCustomer($token);
+        } catch (\App\Core\InvalidCredentialsException) {
             return null;
         }
         if (($claims['role'] ?? '') !== 'user' || !isset($claims['sub'])) {

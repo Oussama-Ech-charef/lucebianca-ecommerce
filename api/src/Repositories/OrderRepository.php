@@ -53,9 +53,9 @@ final class OrderRepository extends Repository
 
         $stmt = $this->db->prepare(
             'INSERT INTO orders
-               (user_id, status, total_amount, subtotal_amount, shipping_cost, coupon_id, coupon_code, discount_amount, shipping_address, city, postal_code, customer_name, phone, email, lookup_token, payment_method, payment_status)
+               (user_id, status, total_amount, subtotal_amount, shipping_cost, coupon_id, coupon_code, discount_amount, shipping_address, city, postal_code, customer_name, phone, email, lookup_token, payment_method, payment_status, payment_tracking_version)
              VALUES
-               (:user_id, \'pending\', :total_amount, :subtotal_amount, :shipping_cost, :coupon_id, :coupon_code, :discount_amount, :shipping_address, :city, :postal_code, :customer_name, :phone, :email, :lookup_token, :payment_method, \'pending\')'
+               (:user_id, \'pending\', :total_amount, :subtotal_amount, :shipping_cost, :coupon_id, :coupon_code, :discount_amount, :shipping_address, :city, :postal_code, :customer_name, :phone, :email, :lookup_token, :payment_method, \'pending\', 1)'
         );
         $stmt->bindValue(':user_id', $userId, \PDO::PARAM_INT);
         $stmt->bindValue(':total_amount', $data['total_amount']);
@@ -119,9 +119,9 @@ final class OrderRepository extends Repository
     }
 
     /**
-     * Inserts one order_items line with the server-computed price at purchase
-     * time (spec section 4: price_at_purchase records the price even if the
-     * price changes later).
+     * Captures one order line's price, catalog identity and selected image.
+     * The checkout service already holds its product/variant locks. A single
+     * INSERT...SELECT captures metadata without accepting client snapshots.
      *
      * @param int    $orderId         Parent order id.
      * @param int    $variantId       Ordered variant id.
@@ -131,14 +131,27 @@ final class OrderRepository extends Repository
     public function insertItem(int $orderId, int $variantId, int $quantity, string $priceAtPurchase): void
     {
         $stmt = $this->db->prepare(
-            'INSERT INTO order_items (order_id, product_variant_id, quantity, price_at_purchase)
-             VALUES (:order_id, :product_variant_id, :quantity, :price_at_purchase)'
+            'INSERT INTO order_items
+                (order_id, product_variant_id, quantity, price_at_purchase, snapshot_version,
+                 product_id_at_purchase, product_name_at_purchase, product_slug_at_purchase,
+                 sku_at_purchase, size_at_purchase, color_at_purchase, image_url_at_purchase)
+             SELECT :order_id, v.id, :quantity, :price_at_purchase, 1,
+                    p.id, p.name, p.slug, v.sku, v.size, v.color,
+                    (SELECT pi.image_url FROM product_images pi
+                     WHERE pi.product_id = p.id
+                     ORDER BY pi.is_main DESC, pi.sort_order, pi.id LIMIT 1)
+               FROM product_variants v
+               JOIN products p ON p.id = v.product_id
+              WHERE v.id = :product_variant_id'
         );
         $stmt->bindValue(':order_id', $orderId, \PDO::PARAM_INT);
         $stmt->bindValue(':product_variant_id', $variantId, \PDO::PARAM_INT);
         $stmt->bindValue(':quantity', $quantity, \PDO::PARAM_INT);
         $stmt->bindValue(':price_at_purchase', $priceAtPurchase);
         $stmt->execute();
+        if ($stmt->rowCount() !== 1) {
+            throw new \App\Core\ConflictException('The ordered variant is no longer available.');
+        }
     }
 
     /**
@@ -383,6 +396,41 @@ final class OrderRepository extends Repository
         return $stmt->rowCount() > 0;
     }
 
+    /** Closes the migration-only legacy callback adoption path. */
+    public function enablePaymentTracking(int $id): void
+    {
+        $stmt = $this->db->prepare('UPDATE orders SET payment_tracking_version = 1 WHERE id = :id');
+        $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
+        $stmt->execute();
+    }
+
+    /** A financial exception on any attempt blocks further stock mutations. */
+    public function hasPaymentReconciliation(int $orderId): bool
+    {
+        $stmt = $this->db->prepare(
+            'SELECT 1 FROM payment_attempts
+              WHERE order_id = :order_id AND reconciliation_required = 1 LIMIT 1'
+        );
+        $stmt->bindValue(':order_id', $orderId, \PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchColumn() !== false;
+    }
+
+    /** Uses one database clock; retries age from their latest attempt. */
+    public function reservationIsStale(int $id, int $olderThanMinutes): bool
+    {
+        $stmt = $this->db->prepare(
+            'SELECT 1 FROM orders o WHERE o.id = :id
+                AND COALESCE((SELECT pa.created_at FROM payment_attempts pa
+                    WHERE pa.order_id = o.id ORDER BY pa.id DESC LIMIT 1), o.created_at)
+                    <= DATE_SUB(NOW(), INTERVAL :age MINUTE)'
+        );
+        $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
+        $stmt->bindValue(':age', max(1, $olderThanMinutes), \PDO::PARAM_INT);
+        $stmt->execute();
+        return $stmt->fetchColumn() !== false;
+    }
+
     /**
      * Updates only the provided whitelisted order columns.
      *
@@ -433,11 +481,12 @@ final class OrderRepository extends Repository
     }
 
     /**
-     * Enriched line items for an order (variant + product + main image).
+     * Historical line items, preserving the public/admin/email payload shape.
      *
      * Used by GET /api/orders/{id} and the order-confirmation page: each line
-     * carries the product name/slug/image, size, color and sku alongside the
-     * stored quantity and price_at_purchase.
+     * Captured metadata is authoritative, including a NULL purchased image.
+     * Uncaptured version-zero rows retain their legacy catalog fallback for
+     * compatibility with old writers; migration 025 freezes existing rows.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -445,13 +494,17 @@ final class OrderRepository extends Repository
     {
         $stmt = $this->db->prepare(
             'SELECT oi.id, oi.product_variant_id, oi.quantity, oi.price_at_purchase,
-                    v.size, v.color, v.sku,
-                    p.id AS product_id, p.name AS product_name, p.slug AS product_slug,
-                    (SELECT pi.image_url
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.size_at_purchase ELSE v.size END AS size,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.color_at_purchase ELSE v.color END AS color,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.sku_at_purchase ELSE v.sku END AS sku,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.product_id_at_purchase ELSE p.id END AS product_id,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.product_name_at_purchase ELSE p.name END AS product_name,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.product_slug_at_purchase ELSE p.slug END AS product_slug,
+                    CASE WHEN oi.snapshot_version > 0 THEN oi.image_url_at_purchase ELSE (SELECT pi.image_url
                        FROM product_images pi
                       WHERE pi.product_id = p.id
                       ORDER BY pi.is_main DESC, pi.sort_order, pi.id
-                      LIMIT 1) AS image_url
+                      LIMIT 1) END AS image_url
                FROM order_items oi
                JOIN product_variants v ON v.id = oi.product_variant_id
                JOIN products p ON p.id = v.product_id
@@ -476,13 +529,34 @@ final class OrderRepository extends Repository
      *
      * @return array<int, array<string, mixed>> Keyed by variant id.
      */
-    public function variantsWithProducts(array $variantIds): array
+    public function variantsWithProducts(array $variantIds, bool $forUpdate = false): array
     {
         if ($variantIds === []) {
             return [];
         }
 
+        $variantIds = array_values(array_unique(array_map('intval', $variantIds)));
+        sort($variantIds, SORT_NUMERIC);
         $placeholders = implode(',', array_fill(0, count($variantIds), '?'));
+        if ($forUpdate) {
+            if (!$this->db->inTransaction()) {
+                throw new \LogicException('Checkout catalog locks require a transaction.');
+            }
+            // Product ownership of a variant is immutable through the API.
+            // Lock shared price/availability rows first in product-ID order,
+            // then each requested variant in variant-ID order.
+            $owners = $this->db->prepare("SELECT DISTINCT product_id FROM product_variants WHERE id IN ({$placeholders}) ORDER BY product_id");
+            $owners->execute($variantIds);
+            $productIds = array_map('intval', $owners->fetchAll(\PDO::FETCH_COLUMN));
+            $owners->closeCursor();
+            if ($productIds !== []) {
+                $productPlaceholders = implode(',', array_fill(0, count($productIds), '?'));
+                $lock = $this->db->prepare("SELECT id FROM products WHERE id IN ({$productPlaceholders}) ORDER BY id FOR UPDATE");
+                $lock->execute($productIds);
+                $lock->fetchAll(\PDO::FETCH_COLUMN);
+                $lock->closeCursor();
+            }
+        }
         $stmt = $this->db->prepare(
             "SELECT v.*,
                     p.id AS product_id, p.name AS product_name, p.slug AS product_slug,
@@ -494,7 +568,7 @@ final class OrderRepository extends Repository
                       LIMIT 1) AS image_url
                  FROM product_variants v
                  JOIN products p ON p.id = v.product_id
-                WHERE v.id IN ({$placeholders})"
+                WHERE v.id IN ({$placeholders}) ORDER BY v.id" . ($forUpdate ? ' FOR UPDATE' : '')
         );
         $stmt->execute(array_values($variantIds));
 

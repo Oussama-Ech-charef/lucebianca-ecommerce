@@ -14,14 +14,13 @@ use App\Services\OrderService;
  * Guest checkout supported (orders.user_id is NULL — spec section 4).
  * store() accepts 'cod', 'whatsapp', and 'card' payment methods. Card payments
  * create orders with payment_status='pending' — frontend must initiate payment
- * via POST /api/payments/initiate. show() is public per spec (guest checkout
- * has no auth) — anyone with an order id can read it; a future phase can add
- * a lookup token if tighter privacy is wanted.
+ * via POST /api/payments/initiate. Reading/cancelling an order requires
+ * current customer ownership or its single-purpose guest lookup token.
  *
  * A logged-in customer's order is attributed to their account: when the
  * request carries a valid customer Bearer token, orders.user_id is set so the
- * order appears on /account. An absent or invalid token degrades gracefully
- * to guest checkout (never blocks placing an order).
+ * order appears on /account. An absent token allows guest checkout; an
+ * invalid supplied token is rejected so expired sessions cannot lose ownership.
  */
 final class OrderController extends Controller
 {
@@ -49,6 +48,11 @@ final class OrderController extends Controller
     public function store(Request $request): never
     {
         try {
+            foreach (['customer_name', 'phone', 'email', 'shipping_address', 'city', 'postal_code', 'payment_method', 'coupon_code'] as $field) {
+                if ($request->input($field) !== null && !is_string($request->input($field))) {
+                    throw new ValidationException([$field => 'Must be text.']);
+                }
+            }
             $order = $this->orders->placeOrder(
                 trim((string) $request->input('customer_name', '')),
                 trim((string) $request->input('phone', '')),
@@ -58,9 +62,16 @@ final class OrderController extends Controller
                 trim((string) $request->input('postal_code', '')),
                 (string) $request->input('payment_method', ''),
                 is_array($request->input('items')) ? $request->input('items') : [],
-                $this->authenticatedCustomerId($request),
-                trim((string) $request->input('coupon_code', '')) ?: null
+                $this->authenticatedCustomerId($request, true),
+                trim((string) $request->input('coupon_code', '')) ?: null,
+                is_string($request->header('Idempotency-Key')) ? $request->header('Idempotency-Key') : null,
+                is_array($request->input('expected_quote')) ? $request->input('expected_quote') : null
             );
+        } catch (\App\Core\QuoteChangedException $e) {
+            $this->error($e->getMessage(), 409, ['code' => 'quote_changed', 'quote' => $e->quote]);
+        } catch (\App\Core\RateLimitException $e) {
+            header('Retry-After: ' . $e->retryAfter);
+            $this->error($e->getMessage(), 429, ['retry_after' => $e->retryAfter]);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         } catch (ConflictException $e) {
@@ -73,23 +84,28 @@ final class OrderController extends Controller
     /**
      * Resolves an optional authenticated customer id from the request.
      *
-     * The route is public (guest checkout), so the token is never required:
-     * when present AND a valid customer token, its sub becomes the order's
-     * user_id; a missing, expired or non-customer token simply yields null
-     * (guest order) instead of failing the checkout.
+     * Missing credentials allow guest checkout. Placement rejects supplied
+     * invalid credentials; optional reads fall back to guest-token lookup,
+     * preserving 404 privacy. Infrastructure failures always propagate.
      *
      * @return int|null The customer id, or null for a guest order.
      */
-    private function authenticatedCustomerId(Request $request): ?int
+    private function authenticatedCustomerId(Request $request, bool $requireValidIfPresent = false): ?int
     {
         $token = $request->bearerToken();
         if ($token === null) {
+            if ($requireValidIfPresent && $request->header('Authorization') !== null) {
+                $this->error('Invalid or expired token.', 401);
+            }
             return null;
         }
 
         try {
-            $claims = Auth::verify($token);
-        } catch (\RuntimeException) {
+            $claims = Auth::verifyCustomer($token);
+        } catch (\App\Core\InvalidCredentialsException) {
+            if ($requireValidIfPresent) {
+                $this->error('Your session has ended. Please sign in again.', 401);
+            }
             return null;
         }
 

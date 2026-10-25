@@ -16,7 +16,8 @@ final class Request
         private array $query,
         private array $body,
         private array $headers,
-        private array $files = []
+        private array $files = [],
+        private string $rawBody = ''
     ) {
     }
 
@@ -44,7 +45,8 @@ final class Request
             array_merge($_GET, $_POST),
             $body,
             self::headersFromServer(),
-            $_FILES
+            $_FILES,
+            (string) $rawBody
         );
     }
 
@@ -109,6 +111,12 @@ final class Request
     public function all(): array
     {
         return $this->body;
+    }
+
+    /** Original bytes are required for provider webhook signature checks. */
+    public function rawBody(): string
+    {
+        return $this->rawBody;
     }
 
     /**

@@ -67,6 +67,14 @@ final class PaymentService
         }
     }
 
+    /** Validate local redirect configuration before reserving a retry's stock. */
+    public function assertCanInitiate(): void
+    {
+        if ($this->returnUrl === '') {
+            throw new \RuntimeException('CMI_RETURN_URL or SITE_URL is required for payment initiation.');
+        }
+    }
+
     /**
      * Initiates a payment request to CMI gateway.
      *
@@ -91,10 +99,14 @@ final class PaymentService
         string $currency = '504',
         string $customerEmail = '',
         ?string $lookupToken = null,
-        ?string $returnBase = null
+        ?string $returnBase = null,
+        ?string $reference = null
     ): array {
         // Transaction reference must be unique
-        $oid = 'LB-' . $orderId . '-' . time();
+        $oid = $reference ?? ('LB-' . $orderId . '-' . time() . random_int(100000000, 999999999));
+        if (preg_match('/^LB-' . $orderId . '-\d+$/D', $oid) !== 1 || strlen($oid) > 80) {
+            throw new \InvalidArgumentException('Invalid payment attempt reference.');
+        }
 
         $base = $returnBase !== null ? rtrim(trim($returnBase), '/') : $this->returnUrl;
         if ($base === '') {
@@ -169,12 +181,23 @@ final class PaymentService
             'transaction_id' => null,
             'amount' => null,
             'message' => null,
+            'reference' => null,
+            'currency' => null,
         ];
+
+        foreach ($callbackData as $value) {
+            if (!is_scalar($value) && $value !== null) {
+                $result['message'] = 'Invalid payment payload.';
+                return $result;
+            }
+        }
+        $callbackData = array_map(static fn ($value): string => (string) $value, $callbackData);
 
         // Extract order ID from OID (format: LB-{orderId}-{timestamp})
         $oid = $callbackData['oid'] ?? '';
-        if (preg_match('/^LB-(\d+)-\d+$/', $oid, $matches)) {
+        if (strlen($oid) <= 80 && preg_match('/^LB-(\d+)-\d+$/D', $oid, $matches)) {
             $result['order_id'] = (int) $matches[1];
+            $result['reference'] = $oid;
         }
 
         // Verify hash signature
@@ -186,6 +209,24 @@ final class PaymentService
             return $result;
         }
 
+        if (($callbackData['clientid'] ?? '') !== $this->clientId) {
+            $result['message'] = 'Invalid merchant identifier.';
+            return $result;
+        }
+        $amount = $callbackData['amount'] ?? '';
+        if (preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $amount) !== 1) {
+            $result['message'] = 'Invalid payment amount.';
+            return $result;
+        }
+        if (isset($callbackData['currency']) && $callbackData['currency'] !== '504') {
+            $result['message'] = 'Invalid payment currency.';
+            return $result;
+        }
+        if (strlen($callbackData['TransId'] ?? '') > 255) {
+            $result['message'] = 'Invalid transaction reference.';
+            return $result;
+        }
+
         // Parse payment status
         $procReturnCode = $callbackData['ProcReturnCode'] ?? '';
         $response = $callbackData['Response'] ?? '';
@@ -193,6 +234,7 @@ final class PaymentService
         $result['valid'] = true;
         $result['transaction_id'] = $callbackData['TransId'] ?? null;
         $result['amount'] = $callbackData['amount'] ?? null;
+        $result['currency'] = $callbackData['currency'] ?? '504';
 
         // Success: ProcReturnCode = "00" and Response = "Approved"
         if ($procReturnCode === '00' && $response === 'Approved') {
@@ -266,6 +308,9 @@ final class PaymentService
      */
     public static function isConfigured(): bool
     {
+        if (Env::get('PAYMENT_PROVIDER', 'stripe') === 'stripe') {
+            return StripePaymentService::isConfigured();
+        }
         foreach (['CMI_CLIENT_ID', 'CMI_STORE_KEY', 'CMI_HASH_KEY', 'CMI_CALLBACK_URL'] as $key) {
             $value = Env::get($key);
             if (!is_string($value) || trim($value) === '') {

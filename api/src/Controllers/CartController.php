@@ -42,7 +42,14 @@ final class CartController extends Controller
         }
 
         try {
-            $result = $this->orders->validateCart($lines);
+            $couponCode = $request->input('coupon_code');
+            if ($couponCode !== null && !is_string($couponCode)) {
+                throw new ValidationException(['coupon_code' => 'Coupon code must be text.']);
+            }
+            if (is_string($couponCode) && trim($couponCode) !== '') {
+                (new \App\Core\RateLimitMiddleware('coupon_validate', 20, 300))->handle($request);
+            }
+            $result = $this->orders->validateCart($lines, $couponCode);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         }

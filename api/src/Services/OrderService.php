@@ -5,12 +5,15 @@ namespace App\Services;
 use App\Core\ConflictException;
 use App\Core\Database;
 use App\Core\ErrorLogger;
+use App\Core\QuoteChangedException;
 use App\Core\ValidationException;
 use App\Core\Validator;
 use App\Models\Coupon;
 use App\Models\Order;
 use App\Repositories\CouponRepository;
+use App\Repositories\CheckoutRequestRepository;
 use App\Repositories\OrderRepository;
+use App\Repositories\PaymentAttemptRepository;
 
 /**
  * OrderService — cart validation + order placement business logic.
@@ -28,17 +31,26 @@ final class OrderService
 {
     private OrderRepository $orders;
     private CouponRepository $coupons;
+    private PaymentAttemptRepository $paymentAttempts;
+    private CheckoutRequestRepository $checkoutRequests;
+    private StripePaymentService $stripe;
     private EmailService $email;
     private NotificationService $notifications;
     private \App\Repositories\SettingsRepository $settings;
+    private ?\Closure $shippingNotification;
 
-    public function __construct()
+    /** The optional notifier is an internal test seam; production uses EmailService. */
+    public function __construct(?StripePaymentService $stripe = null, ?callable $shippingNotification = null)
     {
         $this->orders = new OrderRepository();
         $this->coupons = new CouponRepository();
+        $this->paymentAttempts = new PaymentAttemptRepository();
+        $this->checkoutRequests = new CheckoutRequestRepository();
+        $this->stripe = $stripe ?? new StripePaymentService();
         $this->email = new EmailService();
         $this->notifications = new NotificationService();
         $this->settings = new \App\Repositories\SettingsRepository();
+        $this->shippingNotification = $shippingNotification === null ? null : \Closure::fromCallable($shippingNotification);
     }
 
     /**
@@ -55,7 +67,7 @@ final class OrderService
      *
      * @throws ValidationException When a line is malformed.
      */
-    public function validateCart(array $lines): array
+    public function validateCart(array $lines, ?string $couponCode = null): array
     {
         $normalized = $this->normalizeLines($lines);
         $rows       = $this->orders->variantsWithProducts(
@@ -112,104 +124,30 @@ final class OrderService
             $report[] = $lineReport;
         }
 
-        return ['lines' => $report, 'valid' => $valid];
+        $result = ['lines' => $report, 'valid' => $valid];
+        if ($valid) {
+            $coupon = $this->resolveCheckoutCoupon($this->normalizeCouponCode($couponCode));
+            $resolved = $this->resolveCheckoutLines($normalized, $rows);
+            $quote = $this->quoteForResolvedLines($resolved, $coupon);
+            unset($quote['coupon']);
+            $result['quote'] = $quote;
+        }
+        return $result;
     }
 
-    /**
-     * Authoritative cart quote for checkout / coupon preview (no persistence).
-     *
-     * Resolves every line against live data exactly like placeOrder(): the
-     * client's prices are ignored, stock is checked, and the merchandise
-     * subtotal is computed server-side. When a coupon code is supplied it must
-     * be active and unexpired; the discount is capped at the subtotal and
-     * shipping is calculated on the PRE-discount subtotal.
-     *
-     * @param array<int, mixed> $lines      Raw {variant_id, quantity} lines.
-     * @param string|null       $couponCode Optional coupon code.
-     *
-     * @return array{subtotal_amount: string, discount_amount: string,
-     *               shipping_cost: string, total_amount: string,
-     *               coupon: array<string, mixed>|null}
-     *
-     * @throws ValidationException When lines or the coupon are invalid.
-     * @throws ConflictException   When a line is unavailable or short on stock.
-     */
+    /** Authoritative quote; coupon metadata is retained for the preview controller. */
     public function quoteCart(array $lines, ?string $couponCode = null): array
     {
         $normalized = $this->normalizeLines($lines);
-        $rows       = $this->orders->variantsWithProducts(
-            array_map(static fn (array $line): int => $line['variant_id'], $normalized)
-        );
-
-        $subtotalCents = 0;
-        foreach ($normalized as $line) {
-            $row = $rows[$line['variant_id']] ?? null;
-
-            if ($row === null) {
-                throw new ConflictException('A cart item is no longer available. Please review your cart.');
-            }
-            if ((int) $row['is_active'] !== 1) {
-                throw new ConflictException("{$row['product_name']} is no longer available. Please review your cart.");
-            }
-            if ((int) $row['stock_quantity'] < $line['quantity']) {
-                throw new ConflictException(
-                    "Not enough stock for {$row['product_name']} (size {$row['size']}, {$row['color']}). "
-                    . 'Please adjust the quantity.'
-                );
-            }
-
-            $unitPrice = $this->effectiveUnitPrice($row);
-            $subtotalCents += (int) round(((float) $unitPrice) * 100) * $line['quantity'];
-        }
-
-        $coupon = null;
-        $discountCents = 0;
-        $code = $this->normalizeCouponCode($couponCode);
-        if ($code !== null) {
-            $coupon = $this->coupons->findValidByCode($code);
-            if ($coupon === null) {
-                throw new ValidationException([
-                    'coupon_code' => 'This coupon is invalid or has expired.',
-                ]);
-            }
-            $discountCents = CouponService::calculateDiscountCents($coupon, $subtotalCents);
-        }
-
-        return $this->totalsPayload($subtotalCents, $discountCents, $coupon);
+        $rows = $this->orders->variantsWithProducts(array_column($normalized, 'variant_id'));
+        $resolved = $this->resolveCheckoutLines($normalized, $rows);
+        $coupon = $this->resolveCheckoutCoupon($this->normalizeCouponCode($couponCode));
+        return $this->quoteForResolvedLines($resolved, $coupon);
     }
 
     /**
-     * Places an order in a single transaction.
-     *
-     * 1. Validates customer fields + payment method (only 'cod', 'whatsapp', 'card'
-     *    are accepted).
-     * 2. Re-checks every line against live stock (409 on insufficiency).
-     * 3. In ONE transaction: insert orders, insert order_items with the
-     *    server-computed price, and decrement each variant's stock via a
-     *    guarded UPDATE (never below zero; affected-rows checked).
-     *
-* @param string          $customerName    Customer name.
-     * @param string          $phone           Customer phone.
-     * @param string          $email           Customer email (for order confirmation).
-     * @param string          $shippingAddress Shipping address.
-     * @param string          $city            City.
-     * @param string          $postalCode      Postal code.
-     * @param string          $paymentMethod   'cod' | 'whatsapp' | 'card'.
-     * @param array           $lines           Cart lines.
-     * @param int|null        $userId          Optional authenticated customer id
-     *                                         (null = guest checkout) so a
-     *                                         logged-in order shows up on the
-     *                                         customer's /account page.
-     * @param string|null     $couponCode      Optional coupon code. Revalidated
-     *                                         and locked inside the transaction;
-     *                                         an invalid/expired code rejects the
-     *                                         order instead of silently dropping
-     *                                         the discount.
-     *
-     * @return Order The created order with its line items.
-     *
-     * @throws ValidationException On invalid fields or payment method.
-     * @throws ConflictException   When any line's stock is insufficient.
+     * Places a reviewed checkout once. A completed identical key replays its
+     * order before current stock, prices, payment settings or abuse budgets.
      */
     public function placeOrder(
         string $customerName,
@@ -221,185 +159,139 @@ final class OrderService
         string $paymentMethod,
         array $lines,
         ?int $userId = null,
-        ?string $couponCode = null
+        ?string $couponCode = null,
+        ?string $idempotencyKey = null,
+        ?array $expectedQuote = null
     ): Order {
-        // --- Customer fields ---
+        $customerName = trim($customerName);
+        $phone = trim($phone);
+        $email = strtolower(trim($email));
+        $shippingAddress = trim($shippingAddress);
+        $city = trim($city);
+        $postalCode = trim($postalCode);
         $errors = Validator::validate(
-            [
-                'customer_name'    => $customerName,
-                'phone'            => $phone,
-                'email'            => $email,
-                'shipping_address' => $shippingAddress,
-                'city'             => $city,
-                'postal_code'      => $postalCode,
-            ],
-            [
-                'customer_name'    => ['required', ['min', 2]],
-                'phone'            => ['required'],
-                'email'            => ['required', 'email'],
-                'shipping_address' => ['required'],
-                'city'             => ['required'],
-                'postal_code'      => ['required'],
-            ]
+            ['customer_name' => $customerName, 'phone' => $phone, 'email' => $email,
+                'shipping_address' => $shippingAddress, 'city' => $city, 'postal_code' => $postalCode],
+            ['customer_name' => ['required', ['min', 2]], 'phone' => ['required'],
+                'email' => ['required', 'email'], 'shipping_address' => ['required'],
+                'city' => ['required'], 'postal_code' => ['required']]
         );
-
+        foreach (['customer_name' => [$customerName, 100], 'phone' => [$phone, 20],
+            'email' => [$email, 255], 'shipping_address' => [$shippingAddress, 255],
+            'city' => [$city, 100], 'postal_code' => [$postalCode, 20]] as $field => [$value, $maximum]) {
+            if (mb_strlen($value) > $maximum) {
+                $errors[$field] = 'Value is too long (maximum ' . $maximum . ' characters).';
+            }
+        }
         if ($phone !== '' && preg_match('/^[0-9+()\-\s]{8,20}$/', $phone) !== 1) {
             $errors['phone'] = 'Phone must be a valid number (8-20 digits).';
         }
-
-        // --- Payment method: validate against supported methods ---
         if (!in_array($paymentMethod, ['cod', 'whatsapp', 'card'], true)) {
             $errors['payment_method'] = 'Payment method must be "cod", "whatsapp", or "card".';
-        } elseif ($this->isPaymentMethodDisabled($paymentMethod)) {
-            $errors['payment_method'] = 'This payment method is currently disabled.';
         }
-
-        // Check if card payment is configured when card method is selected
-        if ($paymentMethod === 'card' && !PaymentService::isConfigured()) {
-            $errors['payment_method'] = 'Card payment is not available. Please choose Cash on Delivery or Order via WhatsApp.';
+        if ($idempotencyKey === null || preg_match('/^[A-Za-z0-9_-]{16,128}$/D', $idempotencyKey) !== 1) {
+            $errors['idempotency_key'] = 'A checkout key of 16-128 URL-safe characters is required.';
         }
-
+        if ($expectedQuote === null) {
+            $errors['expected_quote'] = 'Review the current checkout quote before placing an order.';
+        }
         if ($errors !== []) {
             throw new ValidationException($errors);
         }
 
-        // --- Cart lines: normalize, then resolve against live data. ---
         $normalized = $this->normalizeLines($lines);
-        $rows       = $this->orders->variantsWithProducts(
-            array_map(static fn (array $line): int => $line['variant_id'], $normalized)
-        );
-
-        $resolved = [];
-        $subtotalCents = 0;
-        foreach ($normalized as $line) {
-            $row = $rows[$line['variant_id']] ?? null;
-
-            if ($row === null) {
-                throw new ConflictException('A cart item is no longer available. Please review your cart.');
-            }
-            if ((int) $row['is_active'] !== 1) {
-                throw new ConflictException("{$row['product_name']} is no longer available. Please review your cart.");
-            }
-            if ((int) $row['stock_quantity'] < $line['quantity']) {
-                throw new ConflictException(
-                    "Not enough stock for {$row['product_name']} (size {$row['size']}, {$row['color']}) — "
-                    . "only {$row['stock_quantity']} left. Please adjust the quantity."
-                );
-            }
-
-            $unitPrice = $this->effectiveUnitPrice($row);
-            $subtotalCents += (int) round(((float) $unitPrice) * 100) * $line['quantity'];
-            $resolved[] = [
-                'variant_id' => $line['variant_id'],
-                'quantity'   => $line['quantity'],
-                'unit_price' => $unitPrice,
-                'product_name' => (string) $row['product_name'],
-            ];
-        }
-
-        // Shipping is settings-driven and never client-supplied. The
-        // free-shipping threshold is evaluated on the PRE-discount
-        // merchandise subtotal, so a coupon never changes the shipping tier.
+        usort($normalized, static fn (array $a, array $b): int => $a['variant_id'] <=> $b['variant_id']);
         $couponCode = $this->normalizeCouponCode($couponCode);
-
-        // --- One transaction: coupon lock + order + items + stock decrement. ---
-        // Generate single-purpose lookup token for guest privacy (non-guessable, returned once).
-        $lookupToken = \App\Repositories\OrderRepository::generateLookupToken();
+        $reviewedQuote = self::canonicalQuote($expectedQuote);
+        $intent = ['user_id' => $userId, 'customer_name' => $customerName, 'phone' => $phone,
+            'email' => $email, 'shipping_address' => $shippingAddress, 'city' => $city,
+            'postal_code' => $postalCode, 'payment_method' => $paymentMethod,
+            'items' => array_map(static fn (array $line): array => [
+                'variant_id' => $line['variant_id'], 'quantity' => $line['quantity'],
+            ], $normalized),
+            'coupon_code' => $couponCode, 'expected_quote' => $reviewedQuote];
+        $requestHash = hash('sha256', json_encode($intent, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+        $keyHash = hash('sha256', $idempotencyKey);
         $pdo = Database::get();
         $lowStockAlerts = [];
+        $abuseGuard = null;
+        if ($pdo->inTransaction()) {
+            throw new \LogicException('Checkout placement must own its transaction.');
+        }
+        // A contact advisory lock may wait for another checkout to commit.
+        // Its subsequent abuse-count read must see that commit, rather than
+        // the snapshot from an earlier catalog lookup. Quote rows stay locked.
+        $pdo->exec('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
         $pdo->beginTransaction();
         try {
-            // Coupon is re-read under a row lock inside the transaction: an
-            // admin edit/deactivation that committed since the checkout
-            // preview cannot slip a stale discount into the order.
-            $coupon = null;
-            $discountCents = 0;
-            if ($couponCode !== null) {
-                $coupon = $this->coupons->findValidByCodeForUpdate($couponCode);
-                if ($coupon === null) {
-                    $pdo->rollBack();
-                    throw new ValidationException([
-                        'coupon_code' => 'This coupon is invalid or has expired.',
-                    ]);
-                }
-                $discountCents = CouponService::calculateDiscountCents($coupon, $subtotalCents);
+            $request = $this->checkoutRequests->claim($keyHash, $requestHash);
+            if ($request['order_id'] !== null) {
+                $order = $this->requireOrder((int) $request['order_id']);
+                $pdo->commit();
+                return $order;
             }
 
-            $totals = $this->totalsPayload($subtotalCents, $discountCents, $coupon);
+            $rows = $this->orders->variantsWithProducts(array_column($normalized, 'variant_id'), true);
+            $resolved = $this->resolveCheckoutLines($normalized, $rows);
+            $coupon = $this->resolveCheckoutCoupon($couponCode, true);
+            $checkoutSettings = $this->settings->getMultiple(
+                ['shipping_cost', 'free_shipping_threshold', 'payment_' . $paymentMethod . '_enabled', 'whatsapp_number'], true
+            );
+            if (($checkoutSettings['payment_' . $paymentMethod . '_enabled'] ?? '1') === '0') {
+                throw new ValidationException(['payment_method' => 'This payment method is currently disabled.']);
+            }
+            if ($paymentMethod === 'card' && !PaymentService::isConfigured()) {
+                throw new ValidationException(['payment_method' => 'Card payment is not available. Please choose Cash on Delivery or Order via WhatsApp.']);
+            }
+            if ($paymentMethod === 'whatsapp' && !WhatsAppRecipient::isConfiguredNumber($checkoutSettings['whatsapp_number'] ?? null)) {
+                throw new ValidationException(['payment_method' => 'WhatsApp ordering is not configured. Please choose another payment method.']);
+            }
+            $totals = $this->quoteForResolvedLines($resolved, $coupon, $checkoutSettings);
+            $publicQuote = $totals;
+            unset($publicQuote['coupon']);
+            if (self::canonicalQuote($publicQuote) !== $reviewedQuote) {
+                throw new QuoteChangedException($publicQuote);
+            }
 
+            $abuseGuard = new CheckoutAbuseGuard();
+            $abuseGuard->assertAllowed($userId, $email, $phone);
             $orderId = $this->orders->insertOrder([
-                'total_amount'     => $totals['total_amount'],
-                'subtotal_amount'  => $totals['subtotal_amount'],
-                'shipping_cost'    => $totals['shipping_cost'],
-                'coupon_id'        => $coupon?->id,
-                'coupon_code'      => $coupon?->code,
-                'discount_amount'  => $totals['discount_amount'],
-                'shipping_address' => $shippingAddress,
-                'city'             => $city,
-                'postal_code'      => $postalCode,
-                'customer_name'    => $customerName,
-                'phone'            => $phone,
-                'email'            => $email,
-                'lookup_token'     => $lookupToken,
-                'payment_method'   => $paymentMethod,
+                'total_amount' => $totals['total_amount'], 'subtotal_amount' => $totals['subtotal_amount'],
+                'shipping_cost' => $totals['shipping_cost'], 'coupon_id' => $coupon?->id,
+                'coupon_code' => $coupon?->code, 'discount_amount' => $totals['discount_amount'],
+                'shipping_address' => $shippingAddress, 'city' => $city, 'postal_code' => $postalCode,
+                'customer_name' => $customerName, 'phone' => $phone, 'email' => $email,
+                'lookup_token' => OrderRepository::generateLookupToken(), 'payment_method' => $paymentMethod,
             ], $userId);
-
-            foreach ($resolved as $line) {
-                $this->orders->insertItem(
-                    $orderId,
-                    $line['variant_id'],
-                    $line['quantity'],
-                    $line['unit_price']
-                );
-
-                // SQL-level guard: stock can never go below zero. If a
-                // concurrent order drained the stock between the pre-check
-                // above and now, this affects 0 rows → roll everything back.
+            foreach ($resolved['lines'] as $line) {
+                $this->orders->insertItem($orderId, $line['variant_id'], $line['quantity'], $line['unit_price']);
                 if (!$this->orders->decrementStock($line['variant_id'], $line['quantity'])) {
-                    $pdo->rollBack();
-                    throw new ConflictException(
-                        "Stock just ran out for {$line['product_name']} — please adjust the quantity and try again."
-                    );
+                    throw new ConflictException('Stock just ran out. Please adjust the quantity and try again.');
                 }
-
-                // Collect low-stock alerts to send AFTER successful commit
-                $remainingStock = (int) $rows[$line['variant_id']]['stock_quantity'] - $line['quantity'];
-                if ($remainingStock > 0 && $remainingStock <= 5) {
-                    $lowStockAlerts[] = [
-                        'product_name' => $line['product_name'],
+                $remaining = (int) $rows[$line['variant_id']]['stock_quantity'] - $line['quantity'];
+                if ($remaining > 0 && $remaining <= 5) {
+                    $lowStockAlerts[] = ['product_name' => $line['product_name'],
                         'size' => (string) $rows[$line['variant_id']]['size'],
-                        'color' => (string) $rows[$line['variant_id']]['color'],
-                        'stock' => $remainingStock,
-                    ];
+                        'color' => (string) $rows[$line['variant_id']]['color'], 'stock' => $remaining];
                 }
             }
-
+            $this->checkoutRequests->complete($keyHash, $orderId);
+            $order = $this->requireOrder($orderId);
             $pdo->commit();
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $e;
+        } finally {
+            $abuseGuard?->release();
         }
 
-        $order = $this->getOrder($orderId);
-
-        // Side effects only after successful commit (best-effort, never fail the order)
         foreach ($lowStockAlerts as $alert) {
-            $this->notifications->notifyLowStock(
-                $alert['product_name'],
-                $alert['size'],
-                $alert['color'],
-                $alert['stock']
-            );
+            $this->notifications->notifyLowStock($alert['product_name'], $alert['size'], $alert['color'], $alert['stock']);
         }
-
-        // Send order confirmation email (best-effort, never fails the order)
         $this->sendOrderConfirmationEmail($order, $customerName);
-
-        // Send admin notification for new order
         $this->notifications->notifyNewOrder($order->toArray());
-
         return $order;
     }
 
@@ -438,198 +330,176 @@ final class OrderService
     }
 
     /**
-     * Updates order status / payment_status and returns the fresh order
-     * with its line items (the same join the confirmation page uses).
-     *
-     * Values must already be validated against Order::STATUSES /
-     * Order::PAYMENT_STATUSES by the controller — the repository only writes
-     * whitelisted columns, so arbitrary strings never reach the ENUM columns.
-     *
-     * Sends shipping status email when order status changes.
-     *
-     * @param int   $id     Order id to update.
-     * @param array $fields Subset of: status, payment_status.
-     *
-     * @return Order|null The updated order (with items), or null when the id
-     *                    does not exist.
+     * Compatibility entry point; every mutation uses the locked policy.
+     * The admin path sends shipping notifications after committed changes.
      */
     public function updateStatus(int $id, array $fields): ?Order
     {
-        $this->orders->updateStatus($id, $fields);
-
-        $order = $this->getOrder($id);
-
-        // Send shipping status email if order status changed (guest + registered)
-        if ($order !== null && isset($fields['status'])) {
-            $customerName = $order->customerName;
-            // Prefer order.email (guest and registered both have it), fallback to user email for older rows
-            $email = $order->email ?? null;
-            if (($email === null || $email === '') && $order->userId !== null) {
-                $userRepo = new \App\Repositories\UserRepository();
-                $user = $userRepo->findById($order->userId);
-                if ($user !== null) {
-                    $email = $user->email;
-                }
-            }
-
-            if ($email !== null && $email !== '') {
-                $this->sendShippingStatusEmail($order, $customerName, $email);
-            }
+        if ($this->orders->findById($id) === null) {
+            return null;
         }
-
-        return $order;
+        return $this->adminUpdate($id, $fields);
     }
 
-    /**
-     * Admin order update with atomic transition validation (PUT /api/admin/orders/{id}).
-     *
-     * Everything happens in ONE transaction under SELECT ... FOR UPDATE, so
-     * concurrent payment callbacks, cancellations, or admin updates cannot
-     * slip an invalid combination past a stale pre-read:
-     *
-     * - An order is never cancelled and marked paid in the same request
-     *   (409): that combination would keep the money while returning the
-     *   goods to the shelf.
-     * - A cancelled order (already cancelled, or being cancelled by this
-     *   request) can never be marked paid (409): paid money needs a refund
-     *   flow, not a status flip.
-     * - Cancelling reuses the exact cancelOrder guards (pending/processing
-     *   only, never paid) and the conditional release claim, so inventory
-     *   is restored exactly once — never for a paid order.
-     * - Marking a pending card/COD/WhatsApp payment failed releases the
-     *   reservation in the same transaction (mirrors the callback path, so
-     *   no dangling reservation is left for the expiry cron to miss). A
-     *   paid payment is never touched by this path, so stock is never
-     *   restored for an order that has been paid.
-     * - All other transitions (status-only moves, pending→paid
-     *   confirmations, idempotent replays) behave exactly as before.
-     *
-     * @param int   $id     Order id to update.
-     * @param array $fields Non-empty subset of: status, payment_status.
-     *                      Caller must have validated both against
-     *                      Order::STATUSES / Order::PAYMENT_STATUSES.
-     *
-     * @return Order The updated order (with items).
-     *
-     * @throws ConflictException On invalid transitions (existing structured
-     *                           409 contract) or a missing order.
-     */
+    /** Applies validated admin fields under the same policy as callbacks. */
     public function adminUpdate(int $id, array $fields): Order
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $locked = $this->orders->findByIdForUpdate($id);
-            if ($locked === null) {
-                $pdo->rollBack();
-                throw new ConflictException('Order not found.');
+        if (Database::get()->inTransaction()) {
+            throw new \LogicException('Admin order updates must own their transaction so notifications follow commit.');
+        }
+        $notifyShipping = false;
+        $releaseProof = null;
+        if (($fields['status'] ?? null) === 'cancelled' || ($fields['payment_status'] ?? null) === 'failed') {
+            $candidate = $this->requireOrder($id);
+            if ($candidate->status === 'cancelled'
+                && ($fields['status'] ?? $candidate->status) === $candidate->status
+                && ($fields['payment_status'] ?? $candidate->paymentStatus) === $candidate->paymentStatus) {
+                return $this->withLockedOrder($id, fn (Order $locked): Order => $this->requireOrder($locked->id));
             }
+            OrderTransitionPolicy::assertAllowed($candidate, (string) ($fields['status'] ?? $candidate->status), (string) ($fields['payment_status'] ?? $candidate->paymentStatus));
+            $releaseProof = $this->prepareStripeInventoryRelease($id);
+        }
+        $updated = $this->withLockedOrder($id, function (Order $locked) use ($id, $fields, $releaseProof, &$notifyShipping): Order {
+            $targetStatus = (string) ($fields['status'] ?? $locked->status);
+            $targetPayment = (string) ($fields['payment_status'] ?? $locked->paymentStatus);
+            OrderTransitionPolicy::assertAllowed($locked, $targetStatus, $targetPayment);
 
-            $targetStatus = $fields['status'] ?? $locked->status;
-            $targetPayment = $fields['payment_status'] ?? $locked->paymentStatus;
-            $requestsPaid = ($fields['payment_status'] ?? null) === 'paid';
-            $requestsCancel = ($fields['status'] ?? null) === 'cancelled';
-
-            // Rule 1: conflicting combination — never cancelled + paid in one
-            // request. Only an explicit status=cancelled TOGETHER WITH an
-            // explicit payment_status=paid in THIS request triggers it; other
-            // paths that would assemble cancelled+paid fall through to the
-            // specific rejections below instead.
-            if ($requestsCancel && $requestsPaid) {
-                $pdo->rollBack();
-                throw new ConflictException(
-                    'An order cannot be cancelled and marked paid in the same update. ' .
-                    'Cancel unpaid orders, or confirm payment on open orders — never both at once.'
-                );
+            $statusChanged = $targetStatus !== $locked->status;
+            $paymentChanged = $targetPayment !== $locked->paymentStatus;
+            if (!$statusChanged && !$paymentChanged) {
+                return $this->requireOrder($id);
             }
-
-            // Rule 2: a cancelled order can never become paid. Checked under
-            // the row lock, so a concurrent cancellation that commits first
-            // is visible here and a later paid-marking is rejected.
-            if (
-                $requestsPaid && $locked->paymentStatus !== 'paid'
-                && ($locked->status === 'cancelled' || $targetStatus === 'cancelled')
-            ) {
-                $pdo->rollBack();
-                throw new ConflictException(
-                    'A cancelled order cannot be marked paid. Process a refund before cancelling.'
-                );
-            }
-
-            if ($targetStatus === 'cancelled' && $locked->status !== 'cancelled') {
-                // Cancel path — same guards as cancelOrder(), enforced here
-                // under the lock instead of trusting a controller pre-read.
-                if (!in_array($locked->status, ['pending', 'processing'], true)) {
-                    $pdo->rollBack();
-                    throw new ConflictException('Only pending or processing orders can be cancelled.');
-                }
-                if ($locked->paymentStatus === 'paid') {
-                    $pdo->rollBack();
-                    throw new ConflictException('Paid orders cannot be cancelled automatically. Process a refund before cancelling.');
-                }
-
-                // Claim the release together with the status change; a lost
-                // race means a concurrent path already cancelled+released.
-                if (!$this->orders->updateStatusAndRelease($id, ['status' => 'cancelled'])) {
-                    $pdo->rollBack();
-                    $fresh = $this->getOrder($id);
-                    if ($fresh === null) {
-                        throw new ConflictException('Order not found.');
-                    }
-                    return $fresh;
-                }
-
-                foreach ($this->orders->itemsForOrder($id) as $item) {
-                    $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-                }
-
-                // A simultaneous non-paid payment change (e.g. failed) still
-                // applies — Rule 1 already excluded paid above.
-                if (isset($fields['payment_status']) && $fields['payment_status'] !== $locked->paymentStatus) {
-                    $this->orders->updateStatus($id, ['payment_status' => $fields['payment_status']]);
-                }
-
-                $pdo->commit();
+            $notifyShipping = $statusChanged && in_array($targetStatus, ['processing', 'shipped', 'delivered'], true);
+            $changes = ['status' => $targetStatus, 'payment_status' => $targetPayment];
+            if ($targetStatus === 'cancelled' || $targetPayment === 'failed') {
+                $this->releaseLockedInventory($locked, $changes, $releaseProof);
             } else {
-                // Non-cancel path: plain write under lock. Holding the lock
-                // through commit is what makes Rule 2 race-safe against a
-                // concurrent cancellation.
-                if (
-                    $targetPayment === 'failed' && $locked->paymentStatus === 'pending'
-                    && $locked->inventoryReleasedAt === null
-                ) {
-                    // Pending→failed releases the reservation in the same
-                    // transaction (callback parity); never for paid orders —
-                    // the branch requires locked payment pending.
-                    if ($this->orders->updateStatusAndRelease($id, $fields)) {
-                        foreach ($this->orders->itemsForOrder($id) as $item) {
-                            $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-                        }
-                    } else {
-                        // Defensive only (unreachable while holding the row
-                        // lock with a NULL marker read): apply the requested
-                        // fields without touching stock — never double-restore.
-                        $this->orders->updateStatus($id, $fields);
-                    }
-                } else {
-                    $this->orders->updateStatus($id, $fields);
-                }
-                $pdo->commit();
+                $this->orders->updateStatus($id, $changes);
             }
-        } catch (ConflictException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
 
-        $fresh = $this->getOrder($id);
-        if ($fresh === null) {
-            throw new ConflictException('Order not found.');
+            if ($locked->paymentMethod === 'card') {
+                $attempt = $this->paymentAttempts->latestForOrder($id);
+                $outcome = $targetStatus === 'cancelled' ? 'cancelled'
+                    : ($paymentChanged && in_array($targetPayment, ['paid', 'failed'], true) ? $targetPayment : null);
+                if ($attempt !== null && $outcome !== null) {
+                    if ($attempt['status'] === 'pending' || $attempt['status'] === $outcome) {
+                        $this->paymentAttempts->complete((int) $attempt['id'], $outcome);
+                    } elseif ($paymentChanged && $targetPayment === 'paid') {
+                        throw new ConflictException('This payment attempt is complete. Reconciliation is required.');
+                    }
+                }
+            }
+            return $this->requireOrder($id);
+        });
+        if ($notifyShipping) {
+            try {
+                $this->sendShippingStatusEmail($updated, $updated->customerName, $updated->email ?? '');
+            } catch (\Throwable) {
+                // A mail failure must not turn a committed transition into a failed request.
+                ErrorLogger::logEvent('warning', 'Shipping notification failed after committed order update', null, ['order_id' => $id]);
+            }
         }
-        return $fresh;
+        return $updated;
+    }
+
+    /** Canonical public quote used for both review comparison and intent hashes. */
+    public static function canonicalQuote(array $quote): array
+    {
+        $items = $quote['items'] ?? null;
+        if (!is_array($items) || $items === [] || count($items) > self::MAX_LINES_PER_ORDER) {
+            throw new ValidationException(['expected_quote' => 'The reviewed quote must include its cart items.']);
+        }
+        $canonicalItems = [];
+        $seen = [];
+        foreach ($items as $item) {
+            if (!is_array($item) || !self::isPositiveInteger($item['variant_id'] ?? null)
+                || !self::isPositiveInteger($item['quantity'] ?? null)
+                || (int) $item['quantity'] > self::MAX_QUANTITY_PER_LINE
+                || !is_string($item['unit_price'] ?? null)) {
+                throw new ValidationException(['expected_quote' => 'The reviewed quote contains an invalid item.']);
+            }
+            $id = (int) $item['variant_id'];
+            if (isset($seen[$id])) {
+                throw new ValidationException(['expected_quote' => 'The reviewed quote contains duplicate items.']);
+            }
+            $seen[$id] = true;
+            $canonicalItems[] = ['variant_id' => $id, 'quantity' => (int) $item['quantity'],
+                'unit_price' => self::moneyFromCents(self::moneyInCents($item['unit_price']))];
+        }
+        usort($canonicalItems, static fn (array $a, array $b): int => $a['variant_id'] <=> $b['variant_id']);
+        $canonical = ['items' => $canonicalItems];
+        foreach (['subtotal_amount', 'discount_amount', 'shipping_cost', 'total_amount'] as $field) {
+            if (!is_string($quote[$field] ?? null)) {
+                throw new ValidationException(['expected_quote' => 'The reviewed quote must contain decimal-string totals.']);
+            }
+            $canonical[$field] = self::moneyFromCents(self::moneyInCents($quote[$field]));
+        }
+        if (!array_key_exists('coupon_code', $quote)
+            || ($quote['coupon_code'] !== null && !is_string($quote['coupon_code']))) {
+            throw new ValidationException(['expected_quote' => 'The reviewed quote must include its coupon code or null.']);
+        }
+        $code = $quote['coupon_code'] === null ? '' : strtoupper(trim($quote['coupon_code']));
+        $canonical['coupon_code'] = $code === '' ? null : $code;
+        return $canonical;
+    }
+
+    /** @return array{lines: array, items: array, subtotal_cents: int} */
+    private function resolveCheckoutLines(array $normalized, array $rows): array
+    {
+        $resolved = [];
+        $items = [];
+        $subtotal = 0;
+        foreach ($normalized as $line) {
+            $row = $rows[$line['variant_id']] ?? null;
+            if ($row === null || (int) $row['is_active'] !== 1) {
+                throw new ConflictException('A cart item is no longer available. Please review your cart.');
+            }
+            if ((int) $row['stock_quantity'] < $line['quantity']) {
+                throw new ConflictException('Not enough stock for a cart item. Please adjust the quantity.');
+            }
+            $cents = self::moneyInCents($this->effectiveUnitPrice($row));
+            $price = self::moneyFromCents($cents);
+            $subtotal += $cents * $line['quantity'];
+            $item = ['variant_id' => $line['variant_id'], 'quantity' => $line['quantity'], 'unit_price' => $price];
+            $items[] = $item;
+            $resolved[] = $item + ['product_name' => (string) $row['product_name']];
+        }
+        usort($items, static fn (array $a, array $b): int => $a['variant_id'] <=> $b['variant_id']);
+        return ['lines' => $resolved, 'items' => $items, 'subtotal_cents' => $subtotal];
+    }
+
+    private function resolveCheckoutCoupon(?string $code, bool $forUpdate = false): ?Coupon
+    {
+        if ($code === null) {
+            return null;
+        }
+        $coupon = $forUpdate ? $this->coupons->findValidByCodeForUpdate($code) : $this->coupons->findValidByCode($code);
+        if ($coupon === null) {
+            throw new ValidationException(['coupon_code' => 'This coupon is invalid or has expired.']);
+        }
+        return $coupon;
+    }
+
+    private function quoteForResolvedLines(array $resolved, ?Coupon $coupon, ?array $checkoutSettings = null): array
+    {
+        $subtotal = $resolved['subtotal_cents'];
+        $discount = $coupon === null ? 0 : CouponService::calculateDiscountCents($coupon, $subtotal);
+        return ['items' => $resolved['items']]
+            + $this->totalsPayload($subtotal, $discount, $coupon, $checkoutSettings)
+            + ['coupon_code' => $coupon?->code];
+    }
+
+    private static function moneyInCents(string $value): int
+    {
+        if (preg_match('/^(\d{1,8})(?:\.(\d{1,2}))?$/D', $value, $parts) !== 1) {
+            throw new ValidationException(['expected_quote' => 'Amounts must be non-negative decimal strings with at most two decimal places.']);
+        }
+        return (int) $parts[1] * 100 + (int) str_pad($parts[2] ?? '', 2, '0');
+    }
+
+    private static function moneyFromCents(int $cents): string
+    {
+        return intdiv($cents, 100) . '.' . str_pad((string) ($cents % 100), 2, '0', STR_PAD_LEFT);
     }
 
     /** Max units per cart line — prevents abuse while covering real bulk buys. */
@@ -728,23 +598,19 @@ final class OrderService
      *   /shipping until per-region rates are defined by the owner (single
      *   flat rate today, configurable via admin settings).
      */
-    public function calculateShippingCents(int $subtotalCents): int
+    public function calculateShippingCents(int $subtotalCents, ?array $checkoutSettings = null): int
     {
-        try {
-            $costRaw = $this->settings->get('shipping_cost');
-            $thresholdRaw = $this->settings->get('free_shipping_threshold');
-        } catch (\Throwable) {
+        $checkoutSettings ??= $this->settings->getMultiple(['shipping_cost', 'free_shipping_threshold']);
+        $costRaw = $checkoutSettings['shipping_cost'] ?? '0';
+        $thresholdRaw = $checkoutSettings['free_shipping_threshold'] ?? '0';
+        $cost = is_string($costRaw) && preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $costRaw) === 1
+            ? self::moneyInCents($costRaw) : 0;
+        $threshold = is_string($thresholdRaw) && preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $thresholdRaw) === 1
+            ? self::moneyInCents($thresholdRaw) : 0;
+        if ($threshold > 0 && $subtotalCents >= $threshold) {
             return 0;
         }
-        $cost = is_numeric($costRaw) ? (float) $costRaw : 0.0;
-        $threshold = is_numeric($thresholdRaw) ? (float) $thresholdRaw : 0.0;
-        if ($cost < 0) {
-            $cost = 0.0;
-        }
-        if ($threshold > 0 && ($subtotalCents / 100) >= $threshold) {
-            return 0;
-        }
-        return (int) round($cost * 100);
+        return $cost;
     }
 
     /**
@@ -771,7 +637,7 @@ final class OrderService
         if ($couponCode === null) {
             return null;
         }
-        $code = trim($couponCode);
+        $code = strtoupper(trim($couponCode));
         return $code === '' ? null : $code;
     }
 
@@ -784,77 +650,42 @@ final class OrderService
      *               shipping_cost: string, total_amount: string,
      *               coupon: array<string, mixed>|null}
      */
-    private function totalsPayload(int $subtotalCents, int $discountCents, ?Coupon $coupon): array
+    private function totalsPayload(int $subtotalCents, int $discountCents, ?Coupon $coupon, ?array $checkoutSettings = null): array
     {
-        $shippingCents = $this->calculateShippingCents($subtotalCents);
+        $shippingCents = $this->calculateShippingCents($subtotalCents, $checkoutSettings);
         $discountCents = max(0, min($discountCents, $subtotalCents));
         $totalCents = max(0, $subtotalCents - $discountCents + $shippingCents);
+        if ($subtotalCents > 9999999999 || $totalCents > 9999999999 || $shippingCents > 9999999999) {
+            throw new ValidationException(['items' => 'The order amount exceeds the supported maximum.']);
+        }
 
         return [
-            'subtotal_amount' => number_format($subtotalCents / 100, 2, '.', ''),
-            'discount_amount' => number_format($discountCents / 100, 2, '.', ''),
-            'shipping_cost'   => number_format($shippingCents / 100, 2, '.', ''),
-            'total_amount'    => number_format($totalCents / 100, 2, '.', ''),
+            'subtotal_amount' => self::moneyFromCents($subtotalCents),
+            'discount_amount' => self::moneyFromCents($discountCents),
+            'shipping_cost'   => self::moneyFromCents($shippingCents),
+            'total_amount'    => self::moneyFromCents($totalCents),
             'coupon'          => $coupon?->toArray(),
         ];
     }
 
-    /**
-     * Releases an order's reserved stock exactly once (inventory policy).
-     *
-     * ONE atomic transaction:
-     *   1. the order row is locked (SELECT ... FOR UPDATE) and may only
-     *      proceed when inventory_released_at IS NULL,
-     *   2. the release is marked (inventory_released_at = NOW()) via a
-     *      conditional UPDATE that succeeds for exactly one claimant,
-     *   3. every order line's stock is restored,
-     *   4. everything commits together.
-     *
-     * A concurrent claimant (failed callback vs. expiry cron vs. customer or
-     * admin cancellation) finds the marker already set and returns safely
-     * WITHOUT incrementing stock again.
-     *
-     * Must be called outside any existing transaction.
-     *
-     * @return bool True when THIS call released the stock; false when
-     *              another request already had (idempotent no-op).
-     *
-     * @throws ConflictException When the order does not exist.
-     */
+    /** Repairs a terminal unpaid release, never an active or fulfilled order. */
     public function releaseInventoryOnce(int $orderId): bool
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $order = $this->orders->findByIdForUpdate($orderId);
-            if ($order === null) {
-                $pdo->rollBack();
-                throw new ConflictException('Order not found.');
-            }
-            if ($order->inventoryReleasedAt !== null) {
-                $pdo->rollBack();
-                return false;
-            }
-
-            if (!$this->orders->claimInventoryRelease($orderId)) {
-                $pdo->rollBack();
-                return false;
-            }
-
-            foreach ($this->orders->itemsForOrder($orderId) as $item) {
-                $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-            }
-
-            $pdo->commit();
-            return true;
-        } catch (ConflictException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
+        $candidate = $this->requireOrder($orderId);
+        if ($candidate->paymentStatus === 'paid' || in_array($candidate->status, ['shipped', 'delivered'], true)
+            || ($candidate->status !== 'cancelled' && $candidate->paymentStatus !== 'failed')) {
+            throw new ConflictException('Only cancelled or failed unpaid inventory can be released.');
         }
+        $releaseProof = $this->prepareStripeInventoryRelease($orderId);
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($releaseProof): bool {
+            if ($locked->paymentStatus === 'paid' || in_array($locked->status, ['shipped', 'delivered'], true)) {
+                throw new ConflictException('Paid or fulfilled inventory cannot be released.');
+            }
+            if ($locked->status !== 'cancelled' && $locked->paymentStatus !== 'failed') {
+                throw new ConflictException('Cancel or fail the order before releasing its inventory.');
+            }
+            return $this->releaseLockedInventory($locked, [], $releaseProof);
+        });
     }
 
     /**
@@ -869,378 +700,417 @@ final class OrderService
         $this->releaseInventoryOnce($orderId);
     }
 
-    /**
-     * Cancels an order and restores its stock (customer or admin path).
-     *
-     * ONE atomic transaction: the order may only leave a reserving state
-     * (pending/processing, never shipped/delivered, never already
-     * cancelled) while simultaneously claiming the inventory release and
-     * restoring every line's stock. A repeated cancel returns the already
-     * cancelled order without touching stock again.
-     *
-     * Paid orders are NEVER cancelled automatically: money has changed hands
-     * (card callback success or explicit admin payment confirmation), so
-     * cancelling + restoring stock would keep the payment while returning
-     * the goods to the shelf. The paid check runs both before the lock
-     * (fast, advisory) and after SELECT ... FOR UPDATE inside the
-     * transaction (authoritative — a concurrent payment callback that lands
-     * between the two reads cannot bypass it).
-     *
-     * @return Order Fresh order with items.
-     *
-     * @throws ConflictException When the order cannot be cancelled.
-     */
+    /** Cancels fulfillment independently from the once-only inventory claim. */
     public function cancelOrder(int $orderId): Order
     {
-        $existing = $this->getOrder($orderId);
-        if ($existing === null) {
-            throw new ConflictException('Order not found.');
+        $candidate = $this->requireOrder($orderId);
+        if ($candidate->status === 'cancelled') {
+            return $this->withLockedOrder($orderId, fn (Order $locked): Order => $this->requireOrder($locked->id));
         }
-        // Idempotent fast path: already terminal, nothing to restore
-        // (the first cancellation released the stock).
-        if ($existing->status === 'cancelled') {
-            return $existing;
-        }
-        if (!in_array($existing->status, ['pending', 'processing'], true)) {
-            throw new ConflictException('Only pending or processing orders can be cancelled.');
-        }
-        if ($existing->paymentStatus === 'paid') {
-            // Money has changed hands — log the blocked attempt (order id
-            // only, never customer data) for refund follow-up.
-            ErrorLogger::logEvent('warning', 'Paid order cancellation blocked: refund required', null, [
-                'order_id' => $orderId,
-            ]);
-            throw new ConflictException('Paid orders cannot be cancelled automatically. Process a refund before cancelling.');
-        }
-
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $locked = $this->orders->findByIdForUpdate($orderId);
-            if ($locked === null) {
-                $pdo->rollBack();
-                throw new ConflictException('Order not found.');
-            }
-            if ($locked->status === 'cancelled') {
-                $pdo->rollBack();
-                $fresh = $this->getOrder($orderId);
-                if ($fresh === null) {
-                    throw new ConflictException('Order not found.');
+        OrderTransitionPolicy::assertAllowed($candidate, 'cancelled', $candidate->paymentStatus);
+        $releaseProof = $this->prepareStripeInventoryRelease($orderId);
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId, $releaseProof): Order {
+            OrderTransitionPolicy::assertAllowed($locked, 'cancelled', $locked->paymentStatus);
+            $this->releaseLockedInventory($locked, ['status' => 'cancelled'], $releaseProof);
+            if ($locked->paymentMethod === 'card') {
+                $attempt = $this->paymentAttempts->latestForOrder($orderId);
+                if ($attempt !== null && $attempt['status'] === 'pending') {
+                    $this->paymentAttempts->complete((int) $attempt['id'], 'cancelled');
                 }
-                return $fresh;
             }
-            if (!in_array($locked->status, ['pending', 'processing'], true)) {
-                $pdo->rollBack();
-                throw new ConflictException('Only pending or processing orders can be cancelled.');
-            }
-            // Authoritative paid check under the row lock: a payment callback
-            // that committed between the pre-lock read and now is visible
-            // here, so paid money can never be cancelled away. No stock is
-            // restored on this path.
-            if ($locked->paymentStatus === 'paid') {
-                $pdo->rollBack();
-                ErrorLogger::logEvent('warning', 'Paid order cancellation blocked under lock: refund required', null, [
-                    'order_id' => $orderId,
-                ]);
-                throw new ConflictException('Paid orders cannot be cancelled automatically. Process a refund before cancelling.');
-            }
-
-            // Claim the release together with the status change; a lost race
-            // means a concurrent path already cancelled+released.
-            if (!$this->orders->updateStatusAndRelease($orderId, ['status' => 'cancelled'])) {
-                $pdo->rollBack();
-                $fresh = $this->getOrder($orderId);
-                if ($fresh === null) {
-                    throw new ConflictException('Order not found.');
-                }
-                return $fresh;
-            }
-
-            foreach ($this->orders->itemsForOrder($orderId) as $item) {
-                $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-            }
-
-            $pdo->commit();
-        } catch (ConflictException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
-
-        $fresh = $this->getOrder($orderId);
-        if ($fresh === null) {
-            throw new ConflictException('Order not found.');
-        }
-        return $fresh;
+            return $this->requireOrder($orderId);
+        });
     }
 
-    /**
-     * Records a verified FAILED card payment and releases the reservation.
-     *
-     * ONE atomic transaction: only a still-pending card payment may move to
-     * failed, and the inventory release is claimed in the same UPDATE. An
-     * already-failed order returns as-is (idempotent replay, no second
-     * restore); a non-pending payment (paid, or changed concurrently) is a
-     * 409 conflict. Cancellation does NOT block this transition — a
-     * cancelled order's payment may still truthfully be recorded as failed
-     * (its stock was already released by the cancellation, so the claim
-     * safely reports "already released").
-     *
-     * @return Order Fresh order with items.
-     *
-     * @throws ConflictException When the transition is not allowed.
-     */
-    public function markCardPaymentFailed(int $orderId): Order
+    /** Compatibility wrapper; verified callbacks must supply their reference. */
+    public function markCardPaymentFailed(int $orderId, ?string $reference = null): Order
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $locked = $this->orders->findByIdForUpdate($orderId);
-            if ($locked === null) {
-                $pdo->rollBack();
-                throw new ConflictException('Order not found.');
-            }
-            if ($locked->paymentMethod !== 'card') {
-                $pdo->rollBack();
-                throw new ConflictException('Order does not use card payment.');
-            }
-            if ($locked->paymentStatus === 'failed') {
-                $pdo->rollBack();
-                $fresh = $this->getOrder($orderId);
-                if ($fresh === null) {
-                    throw new ConflictException('Order not found.');
-                }
-                return $fresh;
-            }
-            if ($locked->paymentStatus !== 'pending') {
-                $pdo->rollBack();
-                throw new ConflictException('Invalid payment state transition.');
-            }
-
-            $claimed = $this->orders->updateStatusAndRelease($orderId, ['payment_status' => 'failed']);
-            if ($claimed) {
-                foreach ($this->orders->itemsForOrder($orderId) as $item) {
-                    $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-                }
-            }
-
-            $pdo->commit();
-        } catch (ConflictException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
+        $attempt = $reference === null ? $this->paymentAttempts->latestForOrder($orderId, false) : null;
+        $reference ??= $attempt['reference'] ?? null;
+        if ($reference === null) {
+            throw new ConflictException('Start a payment attempt before recording its result.');
         }
-
-        // updateStatusAndRelease is conditional on the marker: when the stock
-        // was already released (e.g. a concurrent cancellation won the race)
-        // the payment_status write is skipped — re-apply it without touching
-        // stock so the payment truth is still recorded exactly once.
-        $fresh = $this->getOrder($orderId);
-        if ($fresh === null) {
-            throw new ConflictException('Order not found.');
-        }
-        if ($fresh->paymentStatus !== 'failed') {
-            $this->orders->updateStatus($orderId, ['payment_status' => 'failed']);
-            $fresh = $this->getOrder($orderId);
-            if ($fresh === null) {
-                throw new ConflictException('Order not found.');
-            }
-        }
-        return $fresh;
+        return $this->applyCardPaymentResult($orderId, $reference, 'failed');
     }
 
-    /**
-     * Records a verified SUCCESSFUL card payment.
-     *
-     * Late-payment guard: a released order (failed, cancelled or expired —
-     * its stock already went back to the shelf and may have been resold)
-     * can NEVER become paid afterwards. Likewise a cancelled order or a
-     * non-pending payment is rejected. A replay of an already-paid order
-     * returns it unchanged (idempotent).
-     *
-     * @return Order Fresh order with items.
-     *
-     * @throws ConflictException When the transition is not allowed.
-     */
-    public function markCardPaymentPaid(int $orderId): Order
+    /** Compatibility wrapper; verified callbacks must supply their reference. */
+    public function markCardPaymentPaid(int $orderId, ?string $reference = null): Order
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $locked = $this->orders->findByIdForUpdate($orderId);
-            if ($locked === null) {
-                $pdo->rollBack();
-                throw new ConflictException('Order not found.');
-            }
-            if ($locked->paymentMethod !== 'card') {
-                $pdo->rollBack();
-                throw new ConflictException('Order does not use card payment.');
-            }
-            if ($locked->paymentStatus === 'paid') {
-                $pdo->rollBack();
-                $fresh = $this->getOrder($orderId);
-                if ($fresh === null) {
-                    throw new ConflictException('Order not found.');
-                }
-                return $fresh;
-            }
-            if ($locked->paymentStatus !== 'pending') {
-                $pdo->rollBack();
-                throw new ConflictException('Invalid payment state transition.');
-            }
-            if ($locked->inventoryReleasedAt !== null) {
-                $pdo->rollBack();
-                // Late paid callback after failure/cancel/expiry — money may
-                // need reconciliation; log the order id for follow-up.
-                ErrorLogger::logEvent('warning', 'Late paid callback rejected: stock already released', null, [
-                    'order_id' => $orderId,
-                ]);
-                throw new ConflictException('Payment cannot complete: the order was already failed or cancelled and its stock was released.');
-            }
-            if ($locked->status === 'cancelled') {
-                $pdo->rollBack();
-                ErrorLogger::logEvent('warning', 'Late paid callback rejected: order cancelled', null, [
-                    'order_id' => $orderId,
-                ]);
-                throw new ConflictException('Payment cannot complete a cancelled order.');
-            }
-
-            $this->orders->updateStatus($orderId, ['payment_status' => 'paid']);
-            $pdo->commit();
-        } catch (ConflictException $e) {
-            throw $e;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
+        $attempt = $reference === null ? $this->paymentAttempts->latestForOrder($orderId, false) : null;
+        $reference ??= $attempt['reference'] ?? null;
+        if ($reference === null) {
+            throw new ConflictException('Start a payment attempt before recording its result.');
         }
-
-        $fresh = $this->getOrder($orderId);
-        if ($fresh === null) {
-            throw new ConflictException('Order not found.');
-        }
-        return $fresh;
+        return $this->applyCardPaymentResult($orderId, $reference, 'paid');
     }
 
-    /**
-     * Re-opens a released reservation for a card-payment retry.
-     *
-     * ONE atomic transaction: only a pending order whose failed payment had
-     * released its stock may retry, and only when every line is still fully
-     * available. The guarded decrements re-reserve the stock and the release
-     * marker is cleared together — a concurrent release attempt in the same
-     * window either wins first (retry then sees a set marker... which this
-     * call just cleared: the FOR UPDATE lock serializes the two, so the
-     * loser observes the winner's final state).
-     *
-     * @return bool True when the reservation was re-acquired.
-     *
-     * @throws ConflictException When a retry is not allowed or stock ran out.
-     */
+    /** Retry compatibility entry point; reservation and attempt are indivisible. */
     public function reacquireInventoryForRetry(int $orderId): bool
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId): bool {
+            $released = $locked->inventoryReleasedAt !== null;
+            $this->beginCardPaymentAttempt($orderId);
+            return $released;
+        });
+    }
+
+    /** Expires only a stale current reservation, using the database clock. */
+    public function expireStaleCardOrder(int $orderId, int $olderThanMinutes): bool
+    {
+        // Advisory age/state checks avoid expiring a live remote session for
+        // an order that will not qualify locally. Recheck under the lock.
+        $candidate = $this->orders->findById($orderId);
+        if ($candidate === null || $candidate->paymentMethod !== 'card'
+            || $candidate->paymentStatus !== 'pending' || $candidate->status !== 'pending'
+            || $candidate->inventoryReleasedAt !== null || !$this->orders->reservationIsStale($orderId, $olderThanMinutes)) {
+            return false;
+        }
+        $releaseProof = $this->prepareStripeInventoryRelease($orderId);
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId, $olderThanMinutes, $releaseProof): bool {
+            if ($locked->paymentMethod !== 'card' || $locked->paymentStatus !== 'pending'
+                || $locked->status !== 'pending' || $locked->inventoryReleasedAt !== null
+                || !$this->orders->reservationIsStale($orderId, $olderThanMinutes)) {
+                return false;
+            }
+            OrderTransitionPolicy::assertAllowed($locked, 'cancelled', 'failed');
+            $this->releaseLockedInventory($locked, ['status' => 'cancelled', 'payment_status' => 'failed'], $releaseProof);
+            $attempt = $this->paymentAttempts->latestForOrder($orderId);
+            if ($attempt !== null && $attempt['status'] === 'pending') {
+                $this->paymentAttempts->complete((int) $attempt['id'], 'expired');
+            }
+            return true;
+        });
+    }
+
+    /** Expires an unconfirmed offline order without changing payment truth. */
+    public function expireUnconfirmedOfflineOrder(int $orderId, int $olderThanHours): bool
+    {
+        if ($this->orders->findById($orderId) === null) {
+            return false;
+        }
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId, $olderThanHours): bool {
+            if (!in_array($locked->paymentMethod, ['cod', 'whatsapp'], true)
+                || $locked->status !== 'pending' || $locked->paymentStatus !== 'pending'
+                || $locked->inventoryReleasedAt !== null
+                || !$this->orders->reservationIsStale($orderId, max(1, $olderThanHours) * 60)) {
+                return false;
+            }
+            OrderTransitionPolicy::assertAllowed($locked, 'cancelled', 'pending');
+            $this->releaseLockedInventory($locked, ['status' => 'cancelled']);
+            return true;
+        });
+    }
+
+    /**
+     * Starts or reuses a persisted attempt while holding the order lock.
+     * A retry's inventory, pending state and new reference commit together.
+     *
+     * @return array<string, mixed> Persisted payment_attempts row.
+     */
+    public function beginCardPaymentAttempt(int $orderId): array
+    {
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId): array {
+            if ($this->orders->hasPaymentReconciliation($orderId)) {
+                throw new ConflictException('This payment requires manual reconciliation. Please contact support.');
+            }
+            if ($locked->paymentMethod !== 'card' || $locked->status !== 'pending'
+                || !in_array($locked->paymentStatus, ['pending', 'failed'], true)) {
+                throw new ConflictException('This order cannot start a card payment. Please place a new order.');
+            }
+            $latest = $this->paymentAttempts->latestForOrder($orderId);
+            if ($locked->paymentStatus === 'pending') {
+                if ($locked->inventoryReleasedAt !== null) {
+                    throw new ConflictException('This reservation was released. Reconciliation is required.');
+                }
+                if ($latest !== null) {
+                    $this->assertAttemptMatchesOrder($locked, $latest);
+                    if ($latest['status'] !== 'pending') {
+                        throw new ConflictException('The latest payment attempt is already complete.');
+                    }
+                    $this->orders->enablePaymentTracking($orderId);
+                    return $latest;
+                }
+            } else {
+                if ($latest !== null && $latest['status'] === 'paid') {
+                    throw new ConflictException('This payment was already paid. Reconciliation is required.');
+                }
+                // Failed legacy rows without a release marker still hold their
+                // original reservation, so they must not decrement it again.
+                if ($locked->inventoryReleasedAt !== null) {
+                    $items = $this->orders->itemsForOrder($orderId);
+                    usort($items, static fn (array $a, array $b): int => (int) $a['product_variant_id'] <=> (int) $b['product_variant_id']);
+                    foreach ($items as $item) {
+                        if (!$this->orders->decrementStock((int) $item['product_variant_id'], (int) $item['quantity'])) {
+                            throw new ConflictException('Some items just sold out. Please place a new order.');
+                        }
+                    }
+                    if (!$this->orders->clearInventoryRelease($orderId)) {
+                        throw new ConflictException('The reservation could not be reopened.');
+                    }
+                }
+                if ($latest !== null && $latest['status'] === 'pending') {
+                    $this->paymentAttempts->complete((int) $latest['id'], 'failed');
+                }
+                $this->orders->updateStatus($orderId, ['payment_status' => 'pending']);
+            }
+            $attempt = $this->paymentAttempts->create($orderId, $locked->totalAmount);
+            $this->orders->enablePaymentTracking($orderId);
+            return $attempt;
+        });
+    }
+
+    /**
+     * Applies an already-verified provider result to its exact attempt.
+     * Old same-result deliveries are acknowledged without changing a retry.
+     */
+    public function applyCardPaymentResult(int $orderId, string $reference, string $target, ?string $transactionId = null, ?array $verifiedSession = null, ?string $verifiedEventType = null): Order
+    {
+        if (!in_array($target, ['paid', 'failed'], true)) {
+            throw new \InvalidArgumentException('Invalid card payment result.');
+        }
+        if (strlen($reference) > 80 || preg_match('/^LB-' . $orderId . '-\d+$/D', $reference) !== 1) {
+            throw new ConflictException('The payment reference does not match this order.');
+        }
+        $releaseProof = null;
+        if ($target === 'failed') {
+            $candidate = $this->paymentAttempts->findByReference($reference, false);
+            if ($candidate !== null && $candidate['status'] === 'pending' && ($candidate['provider'] ?? 'cmi') === 'stripe') {
+                $current = $this->requireOrder($orderId);
+                OrderTransitionPolicy::assertAllowed($current, $current->status, 'failed');
+                $releaseProof = $this->prepareStripeInventoryRelease($orderId, $reference, $verifiedSession, $verifiedEventType);
+            }
+        }
+        return $this->withLockedOrder($orderId, function (Order $locked) use ($orderId, $reference, $target, $transactionId, $releaseProof): Order {
+            if ($locked->paymentMethod !== 'card') {
+                throw new ConflictException('Order does not use card payment.');
+            }
+            $latest = $this->paymentAttempts->latestForOrder($orderId);
+            $attempt = $this->paymentAttempts->findByReference($reference);
+            $adoptedLegacy = false;
+            if ($attempt === null) {
+                // Migration-only bridge: existing orders may have been sent to
+                // the provider before attempts were persisted. New orders and
+                // any order with an attempt always require a known reference.
+                if ($locked->paymentTrackingVersion !== 0 || $latest !== null) {
+                    throw new ConflictException('Unknown payment attempt.');
+                }
+                $attempt = $this->paymentAttempts->createLegacy($orderId, $locked->totalAmount, $reference);
+                $latest = $attempt;
+                $adoptedLegacy = true;
+                $this->orders->enablePaymentTracking($orderId);
+            }
+            $this->assertAttemptMatchesOrder($locked, $attempt);
+            if (($attempt['provider'] ?? 'cmi') === 'stripe' && $target === 'paid'
+                && ($locked->inventoryReleasedAt !== null || $locked->status === 'cancelled'
+                    || !in_array($attempt['status'], ['pending', 'paid'], true)
+                    || $latest === null || (int) $latest['id'] !== (int) $attempt['id'])) {
+                // A verified bank payment is durable financial evidence even
+                // when local fulfillment is terminal. Preserve inventory and
+                // the terminal state; an operator must decide the refund.
+                $this->paymentAttempts->markReconciliationRequired($reference, 'paid_after_release', $transactionId);
+                return $this->requireOrder($orderId);
+            }
+            if ($attempt['status'] === $target) {
+                $this->paymentAttempts->complete((int) $attempt['id'], $target, $transactionId);
+                return $this->requireOrder($orderId);
+            }
+            if (in_array($attempt['status'], ['cancelled', 'expired'], true) && $target === 'failed') {
+                // Preserve the local terminal reason, while recording a first
+                // bank transaction reference and acknowledging late failure.
+                $this->paymentAttempts->complete((int) $attempt['id'], (string) $attempt['status'], $transactionId);
+                if ($latest !== null && (int) $latest['id'] === (int) $attempt['id']
+                    && $locked->status === 'cancelled' && $locked->paymentStatus === 'pending') {
+                    $this->orders->updateStatus($orderId, ['payment_status' => 'failed']);
+                }
+                return $this->requireOrder($orderId);
+            }
+            if ($attempt['status'] !== 'pending' || $latest === null
+                || (int) $latest['id'] !== (int) $attempt['id']) {
+                throw new ConflictException('This payment attempt is complete or superseded. Reconciliation may be required.');
+            }
+            if ($adoptedLegacy && $locked->paymentStatus === $target) {
+                // Replays of pre-migration terminal results never restore or
+                // reserve inventory: their earlier stock effects are history.
+                $this->paymentAttempts->complete((int) $attempt['id'], $target, $transactionId);
+                return $this->requireOrder($orderId);
+            }
+            OrderTransitionPolicy::assertAllowed($locked, $locked->status, $target);
+            if ($target === 'failed') {
+                $this->releaseLockedInventory($locked, ['payment_status' => 'failed'], $releaseProof);
+            } else {
+                $this->orders->updateStatus($orderId, ['payment_status' => 'paid']);
+            }
+            $this->paymentAttempts->complete((int) $attempt['id'], $target, $transactionId);
+            return $this->requireOrder($orderId);
+        });
+    }
+
+    /** @param array<string, mixed> $attempt */
+    private function assertAttemptMatchesOrder(Order $order, array $attempt): void
+    {
+        if ((int) $attempt['order_id'] !== $order->id
+            || (string) $attempt['amount'] !== $order->totalAmount
+            || (string) $attempt['currency'] !== (($attempt['provider'] ?? 'cmi') === 'stripe' ? 'mad' : '504')) {
+            throw new ConflictException('Payment attempt details do not match the order.');
+        }
+    }
+
+    /**
+     * Obtains remote closure evidence before acquiring any order row lock.
+     * Only already-verified terminal webhook evidence bypasses the API.
+     *
+     * @return array{reference: string, provider_reference: string, amount: string}|null
+     */
+    private function prepareStripeInventoryRelease(int $orderId, ?string $reference = null, ?array $verifiedSession = null, ?string $verifiedEventType = null): ?array
+    {
+        if ($this->orders->hasPaymentReconciliation($orderId)) {
+            throw new ConflictException('This payment requires manual reconciliation before inventory can be released.');
+        }
+        $attempt = $reference === null ? $this->paymentAttempts->latestForOrder($orderId, false)
+            : $this->paymentAttempts->findByReference($reference, false);
+        if ($attempt === null || ($attempt['provider'] ?? 'cmi') !== 'stripe') {
+            return null;
+        }
+        $order = $this->requireOrder($orderId);
+        $this->assertAttemptMatchesOrder($order, $attempt);
+        if ($order->paymentStatus === 'paid') {
+            throw new ConflictException('Paid orders cannot release inventory. Process a refund separately.');
+        }
+        if ($verifiedSession === null && Database::get()->inTransaction()) {
+            throw new ConflictException('Stripe reservation checks must run outside a database transaction.');
+        }
+        try {
+            $sessionId = $attempt['provider_reference'] ?? null;
+            if ($verifiedSession !== null) {
+                $session = $verifiedSession;
+            } elseif ($sessionId === null || $sessionId === '') {
+                // A network timeout may have created a remote session before
+                // its local binding committed. The original idempotency key
+                // recovers that same session without creating a second intent.
+                $session = $this->stripe->createCheckoutSession($order, $attempt);
+                $this->stripe->validateSession($session, $order, $attempt);
+                $this->paymentAttempts->bindProviderReference(
+                    (string) $attempt['reference'], (string) $session['id'],
+                    isset($session['expires_at']) && is_int($session['expires_at']) ? $session['expires_at'] : null
+                );
+                $attempt = $this->paymentAttempts->findByReference((string) $attempt['reference'], false)
+                    ?? throw new \RuntimeException('Payment attempt disappeared.');
+            } else {
+                $session = $this->stripe->retrieveCheckoutSession((string) $sessionId);
+            }
+            $this->stripe->validateSession($session, $order, $attempt);
+        } catch (\Throwable $e) {
+            throw new ConflictException('Payment availability could not be confirmed. Inventory remains reserved; please retry.', 0, $e);
+        }
+        if ($this->stripeSessionIsPaid($session, $order)) {
+            (new StripeSessionReconciler($this->stripe, $this))->reconcileVerifiedSession($session);
+            throw new ConflictException('This order has been paid. Process a refund before cancelling.');
+        }
+        if (($session['status'] ?? null) === 'open' && $verifiedSession === null) {
+            try {
+                $session = $this->stripe->expireCheckoutSession((string) $session['id']);
+            } catch (\Throwable) {
+                // Completion can win the race with expiration. Retrieve its
+                // authoritative outcome before deciding whether stock is safe.
+                try {
+                    $session = $this->stripe->retrieveCheckoutSession((string) $session['id']);
+                } catch (\Throwable $e) {
+                    throw new ConflictException('Payment closure could not be confirmed. Inventory remains reserved.', 0, $e);
+                }
+            }
+            try {
+                $this->stripe->validateSession($session, $order, $attempt);
+            } catch (\Throwable $e) {
+                throw new ConflictException('Payment closure could not be verified. Inventory remains reserved.', 0, $e);
+            }
+            if ($this->stripeSessionIsPaid($session, $order)) {
+                (new StripeSessionReconciler($this->stripe, $this))->reconcileVerifiedSession($session);
+                throw new ConflictException('This order has been paid. Process a refund before cancelling.');
+            }
+        }
+        $closedFailure = $verifiedSession !== null
+            && $verifiedEventType === 'checkout.session.async_payment_failed'
+            && ($session['status'] ?? null) === 'complete'
+            && ($session['payment_status'] ?? null) === 'unpaid';
+        if (($session['status'] ?? null) !== 'expired' && !$closedFailure) {
+            throw new ConflictException('Payment is still open or processing. Inventory remains reserved.');
+        }
+        return ['reference' => (string) $attempt['reference'],
+            'provider_reference' => (string) $session['id'], 'amount' => $order->totalAmount];
+    }
+
+    private function stripeSessionIsPaid(array $session, Order $order): bool
+    {
+        return ($session['payment_status'] ?? null) === 'paid'
+            || (($session['status'] ?? null) === 'complete'
+                && ($session['payment_status'] ?? null) === 'no_payment_required'
+                && StripePaymentService::amountInCents($order->totalAmount) === 0);
+    }
+
+    /** Releases stock once; status writes are independent of the claim. */
+    private function releaseLockedInventory(Order $locked, array $fields, ?array $releaseProof = null): bool
+    {
+        if ($this->orders->hasPaymentReconciliation($locked->id)) {
+            throw new ConflictException('This payment requires manual reconciliation before inventory can be released.');
+        }
+        if ($locked->paymentStatus === 'paid' || in_array($locked->status, ['shipped', 'delivered'], true)) {
+            throw new ConflictException('Paid or fulfilled inventory cannot be released.');
+        }
+        $attempt = $locked->paymentMethod === 'card' ? $this->paymentAttempts->latestForOrder($locked->id) : null;
+        if ($attempt !== null && ($attempt['provider'] ?? 'cmi') === 'stripe') {
+            if ($releaseProof === null || $releaseProof['reference'] !== $attempt['reference']
+                || $releaseProof['provider_reference'] !== ($attempt['provider_reference'] ?? null)
+                || $releaseProof['amount'] !== $locked->totalAmount) {
+                throw new ConflictException('Payment changed while its reservation was being checked. Please retry.');
+            }
+            if ((bool) ($attempt['reconciliation_required'] ?? false)) {
+                throw new ConflictException('This payment requires manual reconciliation before inventory can be released.');
+            }
+        }
+        if ($locked->inventoryReleasedAt !== null) {
+            $this->orders->updateStatus($locked->id, $fields);
+            return false;
+        }
+        if (!$this->orders->updateStatusAndRelease($locked->id, $fields)) {
+            throw new ConflictException('The inventory release could not be claimed.');
+        }
+        $items = $this->orders->itemsForOrder($locked->id);
+        usort($items, static fn (array $a, array $b): int => (int) $a['product_variant_id'] <=> (int) $b['product_variant_id']);
+        foreach ($items as $item) {
+            $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
+        }
+        return true;
+    }
+
+    /** @return mixed Result of the mutation while the order remains locked. */
+    private function withLockedOrder(int $orderId, callable $operation): mixed
+    {
+        $pdo = Database::get();
+        $ownsTransaction = !$pdo->inTransaction();
+        if ($ownsTransaction) {
+            $pdo->beginTransaction();
+        }
         try {
             $locked = $this->orders->findByIdForUpdate($orderId);
             if ($locked === null) {
-                $pdo->rollBack();
                 throw new ConflictException('Order not found.');
             }
-            if ($locked->paymentMethod !== 'card' || $locked->status !== 'pending') {
-                $pdo->rollBack();
-                throw new ConflictException('This order cannot be retried. Please place a new order.');
+            $result = $operation($locked);
+            if ($ownsTransaction) {
+                $pdo->commit();
             }
-            if ($locked->paymentStatus === 'paid') {
-                $pdo->rollBack();
-                throw new ConflictException('This order has already been paid.');
-            }
-            if ($locked->paymentStatus !== 'failed' || $locked->inventoryReleasedAt === null) {
-                // Nothing to re-reserve (still reserved, or never released):
-                // retry may proceed without touching stock.
-                $pdo->rollBack();
-                return false;
-            }
-
-            foreach ($this->orders->itemsForOrder($orderId) as $item) {
-                if (!$this->orders->decrementStock((int) $item['product_variant_id'], (int) $item['quantity'])) {
-                    $pdo->rollBack();
-                    throw new ConflictException(
-                        'Some items just sold out — please review your cart and place a new order.'
-                    );
-                }
-            }
-
-            if (!$this->orders->clearInventoryRelease($orderId)) {
-                $pdo->rollBack();
-                throw new ConflictException('This order cannot be retried. Please place a new order.');
-            }
-
-            $pdo->commit();
-            return true;
-        } catch (ConflictException $e) {
-            throw $e;
+            return $result;
         } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
                 $pdo->rollBack();
             }
             throw $e;
         }
     }
 
-    /**
-     * Expires one stale card-pending order (expiry cron path).
-     *
-     * Safe under concurrency: the order is re-validated under lock
-     * (card + pending/pending + older than the window + not released) and
-     * the cancelled/failed transition claims the release in the same
-     * conditional UPDATE. A lost race (cancelled or failed concurrently)
-     * returns false — a skip, not an error.
-     *
-     * @return bool True when THIS call expired the order.
-     */
-    public function expireStaleCardOrder(int $orderId, int $olderThanMinutes): bool
+    private function requireOrder(int $orderId): Order
     {
-        $pdo = \App\Core\Database::get();
-        $pdo->beginTransaction();
-        try {
-            $locked = $this->orders->findByIdForUpdate($orderId);
-            if (
-                $locked === null
-                || $locked->paymentMethod !== 'card'
-                || $locked->paymentStatus !== 'pending'
-                || $locked->status !== 'pending'
-                || $locked->inventoryReleasedAt !== null
-                || strtotime((string) $locked->createdAt) > time() - $olderThanMinutes * 60
-            ) {
-                $pdo->rollBack();
-                return false;
-            }
-
-            if (!$this->orders->updateStatusAndRelease($orderId, ['status' => 'cancelled', 'payment_status' => 'failed'])) {
-                $pdo->rollBack();
-                return false;
-            }
-
-            foreach ($this->orders->itemsForOrder($orderId) as $item) {
-                $this->orders->incrementStock((int) $item['product_variant_id'], (int) $item['quantity']);
-            }
-
-            $pdo->commit();
-            return true;
-        } catch (\Throwable $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            throw $e;
-        }
+        return $this->getOrder($orderId) ?? throw new ConflictException('Order not found.');
     }
 
     /**
@@ -1354,6 +1224,10 @@ final class OrderService
         } catch (\Throwable) {
             // ignore
         }
+        if ($email === '' && $order->userId !== null) {
+            $user = (new \App\Repositories\UserRepository())->findById($order->userId);
+            $email = $user?->email ?? '';
+        }
         if ($email === '') {
             return;
         }
@@ -1364,7 +1238,11 @@ final class OrderService
         }
 
         try {
-            $this->email->sendShippingStatusUpdate($email, $customerName, $order->toArray());
+            if ($this->shippingNotification !== null) {
+                ($this->shippingNotification)($order, $email);
+            } else {
+                $this->email->sendShippingStatusUpdate($email, $customerName, $order->toArray());
+            }
         } catch (\RuntimeException $e) {
             ErrorLogger::logEvent('warning', 'Shipping status email delivery failed', null, [
                 'order_id' => $order->id,

@@ -37,7 +37,8 @@ final class Order
         public ?string $inventoryReleasedAt = null,
         public ?int $couponId = null,
         public ?string $couponCode = null,
-        public string $discountAmount = '0.00'
+        public string $discountAmount = '0.00',
+        public int $paymentTrackingVersion = 0
     ) {
     }
 
@@ -67,7 +68,8 @@ final class Order
             $row['inventory_released_at'] ?? null,
             isset($row['coupon_id']) && $row['coupon_id'] !== null ? (int) $row['coupon_id'] : null,
             isset($row['coupon_code']) && $row['coupon_code'] !== null ? (string) $row['coupon_code'] : null,
-            isset($row['discount_amount']) ? (string) $row['discount_amount'] : '0.00'
+            isset($row['discount_amount']) ? (string) $row['discount_amount'] : '0.00',
+            (int) ($row['payment_tracking_version'] ?? 0)
         );
     }
 
