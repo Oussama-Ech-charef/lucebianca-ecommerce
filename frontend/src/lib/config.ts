@@ -54,7 +54,6 @@ export function warnIfPlaceholderConfig(): void {
   const issues: string[] = [];
   if (!isProductionSite(SITE_URL)) issues.push("NEXT_PUBLIC_SITE_URL still localhost — set to https://lucebianca.co");
   if (API_URL.includes("127.0.0.1") || API_URL.includes("localhost")) issues.push("NEXT_PUBLIC_API_URL still localhost — set to https://api.lucebianca.co");
-  if (WHATSAPP_FALLBACK === "212612345678") issues.push("WHATSAPP_FALLBACK still placeholder — replace via admin settings or env");
   if (SOCIAL_LINKS.instagram === "#" || SOCIAL_LINKS.facebook === "#" || SOCIAL_LINKS.x === "#")
     issues.push("SOCIAL_LINKS still # — replace with real Luce Bianca URLs");
   if (issues.length) {
@@ -70,7 +69,7 @@ export function warnIfPlaceholderConfig(): void {
  * (exposed as `whatsapp_number` in `GET /api/settings/public`). This
  * constant is only the compile-time fallback before settings load.
  */
-export const WHATSAPP_FALLBACK = "212612345678";
+export const WHATSAPP_FALLBACK = process.env.NEXT_PUBLIC_WHATSAPP_NUMBER ?? "";
 
 // ---------------------------------------------------------------------------
 // Social links — footer (phase: placeholder)

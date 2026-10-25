@@ -2,6 +2,7 @@
 
 import {
   buildWhatsAppLink,
+  normalizeWhatsAppNumber,
   WHATSAPP_GENERIC_MESSAGE,
   WHATSAPP_NUMBER,
 } from "@/lib/whatsapp";
@@ -10,20 +11,19 @@ import { useEffect, useState } from "react";
 import { fetchPublicSettings } from "@/lib/storefront";
 
 export default function WhatsAppButton() {
-  const [number, setNumber] = useState<string>(WHATSAPP_NUMBER);
+  const [number, setNumber] = useState<string | null>(normalizeWhatsAppNumber(WHATSAPP_NUMBER));
 
   useEffect(() => {
     fetchPublicSettings()
       .then((res) => {
-        const n = res.data?.whatsapp_number?.trim();
-        if (n) {
-          setNumber(n.replace(/[^0-9]/g, ""));
-        }
+        setNumber(normalizeWhatsAppNumber(res.data?.whatsapp_number));
       })
       .catch(() => {
-        // keep fallback
+        // Keep an explicitly configured, validated fallback.
       });
   }, []);
+
+  if (!number) return null;
 
   return (
     <a

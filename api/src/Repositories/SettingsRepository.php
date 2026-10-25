@@ -33,16 +33,22 @@ final class SettingsRepository extends Repository
      * @param string[] $keys
      * @return array<string, string> Key-value pairs (missing keys omitted)
      */
-    public function getMultiple(array $keys): array
+    public function getMultiple(array $keys, bool $forUpdate = false): array
     {
         if (empty($keys)) {
             return [];
         }
 
+        $keys = array_values(array_unique($keys));
+        sort($keys, SORT_STRING);
+        if ($forUpdate && !$this->db->inTransaction()) {
+            throw new \LogicException('Checkout settings locks require a transaction.');
+        }
+
         $placeholders = implode(',', array_fill(0, count($keys), '?'));
         $stmt = $this->db->prepare("
             SELECT setting_key AS `key`, setting_value AS value FROM settings WHERE setting_key IN ($placeholders)
-        ");
+            ORDER BY setting_key" . ($forUpdate ? ' FOR UPDATE' : ''));
 
         foreach ($keys as $index => $key) {
             $stmt->bindValue($index + 1, $key, PDO::PARAM_STR);
@@ -99,6 +105,7 @@ final class SettingsRepository extends Repository
      */
     public function setMultiple(array $settings): void
     {
+        ksort($settings, SORT_STRING);
         foreach ($settings as $key => $value) {
             $this->set($key, $value);
         }

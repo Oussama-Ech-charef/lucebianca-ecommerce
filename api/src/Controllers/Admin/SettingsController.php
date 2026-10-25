@@ -3,6 +3,7 @@
 namespace App\Controllers\Admin;
 
 use App\Controllers\Controller;
+use App\Core\Database;
 use App\Core\Request;
 use App\Repositories\SettingsRepository;
 
@@ -173,7 +174,17 @@ final class SettingsController extends Controller
             $this->error('No valid settings provided.', 422);
         }
 
-        $this->settings->setMultiple($filtered);
+        $db = Database::get();
+        try {
+            $db->beginTransaction();
+            $this->settings->setMultiple($filtered);
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $e;
+        }
 
         $this->json(['message' => 'Settings updated successfully.']);
     }
@@ -231,8 +242,8 @@ final class SettingsController extends Controller
                 break;
             case 'whatsapp_number':
                 // International format, digits only, 8-15 digits after optional +, 212 prefix common but not required
-                if (!preg_match('/^\+?[0-9]{8,20}$/', $value)) {
-                    return 'WhatsApp number must be 8-20 digits (optional leading +).';
+                if (!\App\Services\WhatsAppRecipient::isConfiguredNumber($value)) {
+                    return 'Enter a real international WhatsApp number with 8-15 digits.';
                 }
                 break;
             case 'shipping_cost':
