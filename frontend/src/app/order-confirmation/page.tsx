@@ -6,6 +6,7 @@ import { ApiError } from "@/lib/api";
 import { fetchOrder, formatPrice } from "@/lib/storefront";
 import type { OrderDetail } from "@/lib/types";
 import GuestRegistrationPrompt from "./guest-registration-prompt";
+import InvoiceDownloadButton from "@/components/invoice-download-button";
 
 type PageProps = { searchParams: Promise<{ id?: string | string[]; token?: string | string[]; whatsapp?: string | string[] }> };
 
@@ -214,6 +215,8 @@ export default async function ConfirmationPage({ searchParams }: PageProps) {
           </Link>
         ) : null}
       </section>
+
+      <InvoiceDownloadButton orderId={order.id} lookupToken={tokenValue} />
 
       {/* Guests only — hidden once a customer session exists; dismissing
           never affects the order details above. */}

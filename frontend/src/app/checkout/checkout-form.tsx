@@ -397,6 +397,18 @@ export default function CheckoutForm() {
     setCouponError(null);
   }
 
+  function discardRecoveryAttempt() {
+    // This is an explicit customer choice. Never silently discard an
+    // ambiguous attempt, because replaying its idempotency key is the only
+    // safe way to discover whether stock was already reserved.
+    try { window.sessionStorage.removeItem(ATTEMPT_KEY); } catch { /* State is still cleared in memory. */ }
+    attemptRef.current = null;
+    setRecovering(false);
+    setRecoveryAttempt(null);
+    setServerError(null);
+    setQuoted(null);
+  }
+
   function validate(): boolean {
     const next: Record<string, string> = {};
     if (name.trim().length < 2) {
@@ -871,6 +883,15 @@ export default function CheckoutForm() {
               className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
             >
               {serverError}
+              {recovering ? (
+                <button
+                  type="button"
+                  onClick={discardRecoveryAttempt}
+                  className="mt-3 block font-medium underline underline-offset-2"
+                >
+                  Start a new checkout instead
+                </button>
+              ) : null}
               {!recovering ? <Link
                 href="/cart"
                 className="mt-1 block text-amber-900 underline underline-offset-2"

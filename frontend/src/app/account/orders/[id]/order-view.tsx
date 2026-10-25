@@ -7,6 +7,7 @@ import { ApiError } from "@/lib/api";
 import { getCustomerSession, useCustomerSession } from "@/lib/customer-auth";
 import { fetchOrder, formatPrice } from "@/lib/storefront";
 import type { OrderDetail } from "@/lib/types";
+import InvoiceDownloadButton from "@/components/invoice-download-button";
 
 export default function AccountOrderView({ orderId }: { orderId: string }) {
   const router = useRouter();
@@ -59,6 +60,7 @@ export default function AccountOrderView({ orderId }: { orderId: string }) {
             <p className="mt-3 text-sm">{order.customer_name} · {order.phone}</p>
             <p className="mt-2 whitespace-pre-line text-sm text-neutral-600">{order.shipping_address}{"\n"}{order.city} {order.postal_code}</p>
           </section>
+          <InvoiceDownloadButton orderId={order.id} />
           {order.payment_method === "card" && order.status === "pending" && order.payment_status !== "paid" ? (
             <Link href={`/payment/${order.id}`} className="mt-6 inline-block rounded-lg bg-neutral-900 px-6 py-3 text-sm font-medium text-white">View card payment</Link>
           ) : null}

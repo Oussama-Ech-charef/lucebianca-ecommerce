@@ -103,6 +103,7 @@ $router->post('/api/cart', [CartController::class, 'store'], [$csrfProtection]);
 $router->post('/api/orders', [OrderController::class, 'store'], [$csrfProtection]);
 $router->post('/api/coupons/validate', [CouponController::class, 'validate'], [$csrfProtection, $couponValidationRateLimit]);
 $router->get('/api/orders/{id}', [OrderController::class, 'show']);
+$router->get('/api/orders/{id}/invoice.pdf', [OrderController::class, 'invoice']);
 $router->post('/api/orders/{id}/cancel', [OrderController::class, 'cancel'], [$csrfProtection]);
 
 // --- Payments (CMI/Payzone card payment gateway) ---
