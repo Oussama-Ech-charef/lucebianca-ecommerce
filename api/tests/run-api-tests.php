@@ -42,6 +42,8 @@
 
 declare(strict_types=1);
 
+define('LB_API_TEST_RUNNER', true);
+
 error_reporting(E_ALL);
 
 // --- Test report (api/storage/test-reports/, gitignored) -------------------
@@ -265,12 +267,19 @@ APP_TIMEZONE=Africa/Casablanca
 SITE_URL=http://localhost:3000
 CORS_ALLOWED_ORIGINS=http://localhost:3000
 RATE_LIMIT_STORAGE_DIR={$rateLimitDir}
+MAX_UNCONFIRMED_ORDERS=1000
+ORDER_RATE_LIMIT_MAX=1000
+ORDER_RATE_LIMIT_WINDOW_SECONDS=900
+UNCONFIRMED_ORDER_TTL_HOURS=48
 CMI_CLIENT_ID=test-client-id
 CMI_STORE_KEY=test-store-key-for-integration
 CMI_HASH_KEY=test-hash-key-for-integration-only
 CMI_GATEWAY_URL=https://payment.cmi.co.ma/fim/est3Dgate
 CMI_CALLBACK_URL=http://127.0.0.1:8090/api/payments/callback
 CMI_RETURN_URL=
+PAYMENT_PROVIDER=cmi
+STRIPE_SECRET_KEY=sk_test_synthetic_not_a_real_key
+STRIPE_WEBHOOK_SECRET=whsec_synthetic_test_fixture_only
 
 ENV);
 
@@ -416,6 +425,7 @@ $pdo->exec(
     "INSERT INTO product_variants (product_id, size, color, sku, price, stock_quantity)
      VALUES (1, 'M', 'Black', 'TEST-TEE-M-BLK', NULL, 5)"
 );
+$pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('whatsapp_number', '212699999999')");
 
 // Offline-seeded admin (same path as scripts/create-admin.php) so the admin
 // auth + settings + category suites can exercise role-'admin' endpoints.
@@ -476,8 +486,36 @@ register_shutdown_function(static function () use ($server, $serverStdout, $serv
     @unlink((string) $serverStderr);
 });
 
-function httpRequest(string $method, string $path, ?array $body = null, array $headers = []): array
+function httpRequest(string $method, string $path, ?array $body = null, array $headers = [], bool $exactCheckout = false): array
 {
+    // Older suites exercise independent order rules. Supply the reviewed
+    // checkout contract in this test client; exact contract tests opt out.
+    // The production API has no test header or validation bypass.
+    if (!$exactCheckout && strtoupper($method) === 'POST' && parse_url($path, PHP_URL_PATH) === '/api/orders' && $body !== null) {
+        $hasKey = false;
+        foreach (array_keys($headers) as $name) {
+            if (strcasecmp((string) $name, 'Idempotency-Key') === 0) {
+                $hasKey = true;
+                break;
+            }
+        }
+        if (!$hasKey) {
+            $headers['Idempotency-Key'] = 'api-fixture-' . bin2hex(random_bytes(16));
+        }
+        if (!array_key_exists('expected_quote', $body)) {
+            [, , $cart] = httpRequest('POST', '/api/cart', [
+                'items' => $body['items'] ?? [],
+                'coupon_code' => $body['coupon_code'] ?? null,
+            ], $headers, true);
+            // Invalid customer/cart/coupon tests still need a syntactically
+            // valid quote so their original validation branch is exercised.
+            $body['expected_quote'] = $cart['data']['quote'] ?? [
+                'items' => [['variant_id' => 1, 'quantity' => 1, 'unit_price' => '0.00']],
+                'subtotal_amount' => '0.00', 'discount_amount' => '0.00',
+                'shipping_cost' => '0.00', 'total_amount' => '0.00', 'coupon_code' => null,
+            ];
+        }
+    }
     $context = stream_context_create(['http' => [
         'method' => $method,
         'header' => implode(
@@ -514,6 +552,12 @@ function httpRequest(string $method, string $path, ?array $body = null, array $h
 
     return [$status, $responseHeaders, json_decode((string) $raw, true)];
 }
+
+// Ordinary coupon fixtures and explicit limiter assertions are independent
+// phases. Reset only this run's loopback coupon bucket at those boundaries.
+$resetCouponFixtureBudget = static function () use ($rateLimitDir): void {
+    @unlink($rateLimitDir . '/' . hash('sha256', 'coupon_validate:127.0.0.1') . '.json');
+};
 
 // --- 6. Assertions ---------------------------------------------------------
 $passed = 0;
@@ -1134,7 +1178,12 @@ $mkCardOrder = static function (string $email) use ($orderPayload, $csrfCH): arr
         'payment_method' => 'card',
         'items' => [['variant_id' => 1, 'quantity' => 1]],
     ]), $csrfCH);
-    return $o['data'] ?? [];
+    $created = $o['data'] ?? [];
+    if (isset($created['id'], $created['lookup_token'])) {
+        [, , $started] = httpRequest('POST', '/api/payments/initiate', ['order_id' => $created['id'], 'lookup_token' => $created['lookup_token']], $csrfCH);
+        $created['_reference'] = $started['data']['form_fields']['oid'] ?? '';
+    }
+    return $created;
 };
 check($stockOf(1, $csrfCH) === 3, 'variant 1 stock is 3 entering card suite');
 
@@ -1154,7 +1203,7 @@ check(($fA['failUrl'] ?? '') === $wantFail, 'initiate failUrl is the storefront 
 check(($fA['callbackUrl'] ?? '') === 'http://127.0.0.1:8090/api/payments/callback', 'initiate callbackUrl stays the API server endpoint');
 check(($fA['okUrl'] ?? '') !== ($fA['callbackUrl'] ?? ''), 'customer return URLs differ from the API callback');
 $cardATotal = (string) ($cardA['total_amount'] ?? '149.99');
-$oidA = 'LB-' . $cardAId . '-' . time();
+$oidA = (string) ($fA['oid'] ?? '');
 [$status, , $cbPaid] = httpRequest('POST', '/api/payments/callback', cmiCallback($oidA, $cardATotal, '00', 'Approved', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
 check($status === 200 && ($cbPaid['payment_status'] ?? '') === 'paid', 'paid callback -> 200 paid');
 [$status, , $stA] = httpRequest('GET', "/api/payments/status/{$cardAId}?token=" . urlencode($cardAToken));
@@ -1169,7 +1218,7 @@ $cardBId = (int) ($cardB['id'] ?? 0);
 $cardBToken = (string) ($cardB['lookup_token'] ?? '');
 $cardBTotal = (string) ($cardB['total_amount'] ?? '149.99');
 check($cardBId > 0 && $stockOf(1, $csrfCH) === 1, 'card order B reserves stock (2 - 1 = 1)');
-$oidB = 'LB-' . $cardBId . '-' . time();
+$oidB = (string) ($cardB['_reference'] ?? '');
 [$status, , $cbFail] = httpRequest('POST', '/api/payments/callback', cmiCallback($oidB, $cardBTotal, '05', 'Declined', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
 check($status === 200 && ($cbFail['payment_status'] ?? '') === 'failed', 'failed callback -> 200 failed');
 check($stockOf(1, $csrfCH) === 2, 'failed callback restores stock exactly once (1 + 1 = 2)');
@@ -1190,7 +1239,7 @@ check($cardCId > 0 && $stockOf(1, $csrfCH) === 1, 'card order C reserves stock')
 [$status, , ] = httpRequest('POST', "/api/orders/{$cardCId}/cancel", ['lookup_token' => $cardCToken], $csrfCH);
 check($status === 200, 'card order customer-cancel -> 200');
 check($stockOf(1, $csrfCH) === 2, 'cancel restores stock (1 + 1 = 2)');
-[$status, , ] = httpRequest('POST', '/api/payments/callback', cmiCallback('LB-' . $cardCId . '-' . time(), $cardCTotal, '00', 'Approved', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
+[$status, , ] = httpRequest('POST', '/api/payments/callback', cmiCallback((string) ($cardC['_reference'] ?? ''), $cardCTotal, '00', 'Approved', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
 check($status === 409, 'paid callback after customer cancel -> 409');
 [$status, , $cancelAgain] = httpRequest('POST', "/api/orders/{$cardCId}/cancel", ['lookup_token' => $cardCToken], $csrfCH);
 check($status === 200 && ($cancelAgain['data']['status'] ?? '') === 'cancelled', 'repeated cancel -> 200 already-cancelled');
@@ -1202,6 +1251,7 @@ $cardDId = (int) ($cardD['id'] ?? 0);
 $cardDToken = (string) ($cardD['lookup_token'] ?? '');
 check($cardDId > 0 && $stockOf(1, $csrfCH) === 1, 'card order D reserves stock');
 $pdo->exec("UPDATE orders SET created_at = DATE_SUB(NOW(), INTERVAL 61 MINUTE) WHERE id = {$cardDId}");
+$pdo->exec("UPDATE payment_attempts SET created_at = DATE_SUB(NOW(), INTERVAL 61 MINUTE) WHERE order_id = {$cardDId}");
 $runExpire = static function () use ($envFile, $repoRoot): array {
     $cmd = [PHP_BINARY, $repoRoot . '/api/scripts/expire-card-pending.php', '--minutes=30'];
     $proc = proc_open($cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $repoRoot, array_merge(getenv() ?: [], ['LB_TEST_ENV_FILE' => $envFile]));
@@ -1252,7 +1302,7 @@ $paidCId = (int) ($paidC['id'] ?? 0);
 $paidCToken = (string) ($paidC['lookup_token'] ?? '');
 $paidCTotal = (string) ($paidC['total_amount'] ?? '149.99');
 check($paidCId > 0 && $stockOf(1, $csrfCH) === 1, 'paid-cancel fixture card order reserves stock');
-[$status, , ] = httpRequest('POST', '/api/payments/callback', cmiCallback('LB-' . $paidCId . '-' . time(), $paidCTotal, '00', 'Approved', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
+[$status, , ] = httpRequest('POST', '/api/payments/callback', cmiCallback((string) ($paidC['_reference'] ?? ''), $paidCTotal, '00', 'Approved', $testCmiStoreKey, $testCmiHashKey, $testCmiClientId));
 check($status === 200, 'paid-cancel fixture marked paid via callback');
 [$status, , $paidCancelBody] = httpRequest('POST', "/api/orders/{$paidCId}/cancel", ['lookup_token' => $paidCToken], $csrfCH);
 check($status === 409 && str_contains($paidCancelBody['error'] ?? '', 'refund'), 'paid card order customer-cancel -> 409 refund message');
@@ -1642,6 +1692,7 @@ check(
 );
 
 // --- Coupons: admin CRUD, public preview, order persistence ----------------
+$resetCouponFixtureBudget();
 [$status, , $couponProduct] = httpRequest('POST', '/api/admin/products', [
     'name' => 'Coupon Fixture Tee',
     'base_price' => '100.00',
@@ -1863,6 +1914,7 @@ check($status === 403, 'coupon preview without CSRF -> 403');
 
 // Order placement recomputes the coupon inside the transaction and snapshots
 // the code + discount. Lowercase input is accepted (lookup is collation-based).
+$resetCouponFixtureBudget();
 [$status, , $couponOrder] = httpRequest('POST', '/api/orders', array_merge($orderPayload, [
     'email' => 'coupon-buyer@example.com',
     'coupon_code' => 'save10',
@@ -2367,6 +2419,20 @@ foreach ($safetyBodies as $errBody) {
     }
 }
 check(!$leaked, 'error bodies never expose stack/file/debug keys');
+
+// Focused remediation suites share only this isolated harness environment.
+require __DIR__ . '/auth-regressions.php';
+require __DIR__ . '/auth-concurrency.php';
+require __DIR__ . '/payment-regressions.php';
+require __DIR__ . '/stripe-regressions.php';
+require __DIR__ . '/stripe-guard-regressions.php';
+$resetCouponFixtureBudget();
+require __DIR__ . '/checkout-regressions.php';
+require __DIR__ . '/expiry-regressions.php';
+require __DIR__ . '/order-experience-regressions.php';
+require __DIR__ . '/snapshot-regressions.php';
+require __DIR__ . '/customer-admin-regressions.php';
+require __DIR__ . '/catalog-admin-regressions.php';
 
 // --- Teardown & summary ---------------------------------------------------
 proc_terminate($server);

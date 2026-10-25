@@ -541,7 +541,7 @@ foreach ($weakSecrets as $i => $weak) {
     $prop = $ref->getProperty('values');
     $saved = $prop->getValue();
     $setEnv = static function (array $overrides) use ($prop, $saved): void {
-        $prop->setValue(null, array_merge($saved, $overrides));
+        $prop->setValue(null, array_merge($saved, ['PAYMENT_PROVIDER' => 'cmi'], $overrides));
     };
     $setEnv(['CMI_CLIENT_ID' => '', 'CMI_STORE_KEY' => '', 'CMI_HASH_KEY' => '', 'CMI_CALLBACK_URL' => '']);
     check(App\Services\PaymentService::isConfigured() === false, 'Payments: empty CMI values not configured');
@@ -823,7 +823,112 @@ foreach ($weakSecrets as $i => $weak) {
 
 unlink((string) $envFile);
 
+// The transition policy is exercised without transport or database state.
+$transitionFixture = new App\Models\Order(
+    id: 1, userId: null, status: 'pending', totalAmount: '100.00',
+    shippingAddress: 'Synthetic address', city: 'Synthetic city', postalCode: '10000',
+    customerName: 'Synthetic customer', phone: '0612345678', email: 'fixture@example.test',
+    paymentMethod: 'cod', paymentStatus: 'pending', createdAt: '2026-01-01 00:00:00'
+);
+$transitionCases = [
+    [[], 'shipped', 'pending', true, 'COD can advance with reserved inventory'],
+    [[], 'cancelled', 'pending', true, 'unpaid order can cancel'],
+    [[], 'pending', 'paid', true, 'reserved order can be manually confirmed'],
+    [['paymentStatus' => 'paid'], 'pending', 'pending', false, 'paid cannot downgrade'],
+    [['paymentStatus' => 'paid'], 'cancelled', 'paid', false, 'paid cancellation requires refund'],
+    [['paymentStatus' => 'failed'], 'pending', 'paid', false, 'failed cannot be manually resurrected'],
+    [['status' => 'cancelled'], 'pending', 'pending', false, 'cancelled fulfillment is terminal'],
+    [['status' => 'delivered'], 'shipped', 'pending', false, 'delivered fulfillment is terminal'],
+    [['inventoryReleasedAt' => '2026-01-01 01:00:00'], 'pending', 'paid', false, 'released inventory cannot be marked paid'],
+    [['paymentMethod' => 'card'], 'processing', 'pending', false, 'unpaid card cannot enter fulfillment'],
+    [['paymentMethod' => 'card', 'paymentStatus' => 'paid'], 'delivered', 'paid', true, 'paid card can advance fulfillment'],
+    [['paymentStatus' => 'failed', 'inventoryReleasedAt' => '2026-01-01 01:00:00'], 'cancelled', 'failed', true, 'failed released order can cancel'],
+    [['status' => 'shipped'], 'cancelled', 'pending', false, 'shipped cannot cancel'],
+    [['status' => 'shipped'], 'shipped', 'failed', false, 'shipped cannot release inventory through failure'],
+];
+foreach ($transitionCases as [$overrides, $nextStatus, $nextPayment, $expected, $label]) {
+    $current = clone $transitionFixture;
+    foreach ($overrides as $field => $value) {
+        $current->$field = $value;
+    }
+    try {
+        App\Services\OrderTransitionPolicy::assertAllowed($current, $nextStatus, $nextPayment);
+        $allowed = true;
+    } catch (App\Core\ConflictException) {
+        $allowed = false;
+    }
+    check($allowed === $expected, 'Transitions: ' . $label);
+}
+
+// Credential versions round-trip independently of the database session check.
+check((Auth::verify(Auth::issue(7, 'user', 3600, null, 3))['cv'] ?? null) === 3, 'Auth: credential version survives JWT roundtrip');
+check(!array_key_exists('cv', Auth::verify(Auth::issue(7, 'user'))), 'Auth: legacy versionless JWT remains cryptographically valid');
+$versionSignedToken = static function (mixed $version): string {
+    $encode = static fn (array $value): string => rtrim(strtr(base64_encode(json_encode($value)), '+/', '-_'), '=');
+    $header = $encode(['alg' => 'HS256', 'typ' => 'JWT']);
+    $payload = $encode(['sub' => 7, 'role' => 'user', 'iat' => time(), 'exp' => time() + 3600, 'cv' => $version]);
+    $signature = rtrim(strtr(base64_encode(hash_hmac('sha256', "$header.$payload", (string) Env::get('JWT_SECRET'), true)), '+/', '-_'), '=');
+    return "$header.$payload.$signature";
+};
+foreach ([-1, '3', 1.5, null] as $invalidVersion) {
+    check(throws(fn () => Auth::verify($versionSignedToken($invalidVersion))), 'Auth: malformed credential version rejected');
+}
+
+// Configuration strings must never accidentally enable production diagnostics.
+$debugEnvProperty = (new ReflectionClass(Env::class))->getProperty('values');
+$debugSavedValues = $debugEnvProperty->getValue();
+try {
+    $hasDebugConfiguration = method_exists(Env::class, 'getBool') && method_exists(Env::class, 'debugEnabled');
+    check($hasDebugConfiguration, 'Debug: explicit boolean configuration API exists');
+    if ($hasDebugConfiguration) {
+        foreach (['true' => true, 'false' => false, '1' => true, '0' => false, 'on' => true, 'off' => false, 'invalid' => false, '' => false] as $value => $expected) {
+            $debugEnvProperty->setValue(null, array_merge($debugSavedValues, ['APP_ENV' => 'local', 'APP_DEBUG' => (string) $value]));
+            check(Env::getBool('APP_DEBUG') === $expected, 'Debug: boolean value ' . var_export($value, true) . ' is parsed explicitly');
+            check(Env::debugEnabled() === $expected, 'Debug: local disclosure follows parsed configuration');
+        }
+        $debugMissingValues = $debugSavedValues;
+        unset($debugMissingValues['APP_DEBUG']);
+        $debugEnvProperty->setValue(null, $debugMissingValues);
+        check(Env::getBool('APP_DEBUG') === false && Env::debugEnabled() === false, 'Debug: missing configuration fails closed');
+        foreach (['true', 'false', 'invalid'] as $value) {
+            $debugEnvProperty->setValue(null, array_merge($debugSavedValues, ['APP_ENV' => 'production', 'APP_DEBUG' => $value]));
+            check(Env::debugEnabled() === false, 'Debug: production never exposes diagnostic details');
+        }
+    }
+} finally {
+    $debugEnvProperty->setValue(null, $debugSavedValues);
+}
+
+$debugProbeEnv = tempnam(sys_get_temp_dir(), 'lb-debug-env-');
+$debugProbeLogs = sys_get_temp_dir() . '/lb-debug-logs-' . bin2hex(random_bytes(8));
+mkdir($debugProbeLogs, 0700);
+try {
+    foreach ([['production', 'true', false], ['production', 'false', false], ['local', 'false', false], ['local', 'true', true]] as [$environment, $flag, $diagnostics]) {
+        file_put_contents($debugProbeEnv, "APP_ENV=$environment\nAPP_DEBUG=$flag\nAPP_TIMEZONE=UTC\n");
+        $probe = proc_open([PHP_BINARY, __DIR__ . '/debug-response-probe.php', $debugProbeEnv, $debugProbeLogs], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $probePipes);
+        $probeOutput = stream_get_contents($probePipes[1]);
+        $probeError = stream_get_contents($probePipes[2]);
+        fclose($probePipes[1]);
+        fclose($probePipes[2]);
+        $probeExit = proc_close($probe);
+        $probeBody = json_decode($probeOutput, true);
+        check($probeExit === 0 && $probeError === '' && is_array($probeBody), 'Debug: actual exception handler returns valid JSON');
+        check(isset($probeBody['file'], $probeBody['line'], $probeBody['exception']) === $diagnostics, 'Debug: response diagnostic fields follow environment policy');
+        check(($probeBody['error'] ?? '') === ($diagnostics ? 'Synthetic internal error for diagnostic regression.' : 'Internal server error.'), 'Debug: response message follows environment policy');
+    }
+    $probeLogLines = file($debugProbeLogs . '/app-error.log', FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [];
+    check(count($probeLogLines) === 4, 'Debug: server-side diagnostics remain logged when response disclosure is disabled');
+} finally {
+    unlink($debugProbeEnv);
+    foreach (glob($debugProbeLogs . '/*') ?: [] as $probeLog) {
+        unlink($probeLog);
+    }
+    rmdir($debugProbeLogs);
+}
+
 // --- Summary -------------------------------------------------------------
+require __DIR__ . '/checkout-unit-regressions.php';
+
 $total = $GLOBALS['passed'] + count($failures);
 echo "\nUnit tests: {$GLOBALS['passed']}/{$total} passed";
 if ($failures !== []) {
