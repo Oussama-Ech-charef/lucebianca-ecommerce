@@ -5,7 +5,8 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { clearAdminSession, getAdminSession } from "@/lib/admin";
+import { clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
+import { ApiError } from "@/lib/api";
 import { API_URL } from "@/lib/config";
 
 /**
@@ -33,6 +34,8 @@ const ADMIN_SECTIONS = [
 export default function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [mobileState, setMobileState] = useState<{ path: string; open: boolean }>({
     path: pathname,
     open: false,
@@ -60,7 +63,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     })
       .then((res) => {
         if (cancelled) return;
-        if (!res.ok) {
+        if (res.status === 401 || res.status === 404) {
           clearAdminSession();
           router.replace("/admin/login");
         }
@@ -84,9 +87,23 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
-  function handleLogout() {
-    clearAdminSession();
-    router.replace("/admin/login");
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setLogoutError(null);
+    try {
+      const session = getAdminSession();
+      if (session) await logoutAdmin(session.token);
+      clearAdminSession();
+      router.replace("/admin/login");
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 401) {
+        clearAdminSession();
+        router.replace("/admin/login");
+      } else {
+        setLogoutError("Could not end your session. Please retry logging out.");
+      }
+    } finally { setLoggingOut(false); }
   }
 
   const isActive = (href: string) =>
@@ -123,6 +140,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={handleLogout}
+              disabled={loggingOut}
               className="hidden rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900 md:inline-flex"
             >
               Log out
@@ -234,6 +252,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             <button
               type="button"
               onClick={handleLogout}
+              disabled={loggingOut}
               className="mt-8 rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900"
             >
               Log out
@@ -246,6 +265,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       ) : null}
 
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+        {logoutError ? <p role="alert" className="mb-4 text-sm text-red-700">{logoutError}</p> : null}
         {children}
       </main>
     </div>

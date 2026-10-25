@@ -36,9 +36,9 @@ final class AdminRepository extends Repository
     /**
      * Finds an admin by primary key.
      */
-    public function findById(int $id): ?Admin
+    public function findById(int $id, bool $forUpdate = false): ?Admin
     {
-        $stmt = $this->db->prepare('SELECT * FROM admins WHERE id = :id LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM admins WHERE id = :id LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
         $stmt->execute();
 

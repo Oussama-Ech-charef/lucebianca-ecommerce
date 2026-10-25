@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Core\Auth;
+use App\Core\Database;
 use App\Core\Env;
 use App\Core\InvalidCredentialsException;
 use App\Core\ValidationException;
@@ -59,13 +60,44 @@ final class AdminAuthService
             throw new ValidationException($errors);
         }
 
-        $admin = $this->admins->findByEmail(strtolower(trim($email)));
-
-        if ($admin === null || !password_verify($password, $admin->passwordHash)) {
+        $normalizedEmail = strtolower(trim($email));
+        $owner = $this->admins->findByEmail($normalizedEmail);
+        if ($owner === null) {
             throw new InvalidCredentialsException('Invalid credentials.');
         }
+        $pdo = Database::get();
+        $ownsTransaction = !$pdo->inTransaction();
+        if ($ownsTransaction) {
+            $pdo->beginTransaction();
+        }
+        try {
+            // AdminRepository password updates and deletion also lock the
+            // principal before session rows. An old password cannot issue a
+            // fresh session after a concurrent password change has committed.
+            $admin = $this->admins->findById($owner->id, true);
+            if ($admin === null || strtolower(trim($admin->email)) !== $normalizedEmail
+                || !password_verify($password, $admin->passwordHash)) {
+                throw new InvalidCredentialsException('Invalid credentials.');
+            }
+            $payload = $this->issueTokenPair($admin);
+            if ($ownsTransaction) {
+                $pdo->commit();
+            }
+            return $payload;
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+    }
 
-        return $this->issueTokenPair($admin);
+    public function logout(int $adminId, int $sessionId): void
+    {
+        if ($adminId < 1 || $sessionId < 1) {
+            throw new InvalidCredentialsException('Invalid admin session.');
+        }
+        $this->refreshTokens->revokeSession($adminId, $sessionId);
     }
 
     /**

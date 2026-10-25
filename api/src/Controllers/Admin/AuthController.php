@@ -64,4 +64,13 @@ final class AuthController extends Controller
         }
         $this->json(['data' => $admin->toArray()]);
     }
+
+    /** POST /api/admin/auth/logout; admin + CSRF middleware protects this route. */
+    public function logout(Request $request): never
+    {
+        $claims = \App\Core\RequestContext::get('auth', []);
+        $this->auth->logout((int) ($claims['sub'] ?? 0), (int) ($claims['sid'] ?? 0));
+        \App\Core\Response::refreshCookie('lb_admin_refresh', '', -1);
+        $this->noContent();
+    }
 }

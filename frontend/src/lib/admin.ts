@@ -75,6 +75,13 @@ export function loginAdmin(email: string, password: string) {
   });
 }
 
+export async function logoutAdmin(token: string): Promise<void> {
+  return api<void>("/api/admin/auth/logout", {
+    method: "POST", body: {}, token,
+    headers: { "X-CSRF-Token": await fetchCsrfToken() },
+  });
+}
+
 /** Persists a fresh admin session (localStorage + gate cookie).
  * Only the short-lived access JWT + profile are stored; the refresh token
  * lives in its HttpOnly cookie (lb_admin_refresh) and is never written to
@@ -182,6 +189,7 @@ export async function adminRequest(
 
   return fetch(`${API_BASE}${path}`, {
     method,
+    credentials: "include",
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
