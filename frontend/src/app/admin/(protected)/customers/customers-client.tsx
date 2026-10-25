@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   adminRequest,
@@ -30,6 +30,7 @@ type CustomersResponse = {
 
 type CustomerDetail = Customer & {
   orders: { id: number; customer_name: string; total_amount: string; status: string; payment_status: string; payment_method: string; created_at: string }[];
+  orders_meta?: CustomersResponse["meta"];
 };
 
 export default function CustomersClient() {
@@ -41,6 +42,8 @@ export default function CustomersClient() {
   const [meta, setMeta] = useState<CustomersResponse["meta"] | null>(null);
   const [viewCustomer, setViewCustomer] = useState<CustomerDetail | null>(null);
   const [viewLoading, setViewLoading] = useState(false);
+  const [viewError, setViewError] = useState<string | null>(null);
+  const viewRequest = useRef(0);
 
   useEffect(() => {
     async function fetchCustomers(pageNum: number) {
@@ -87,25 +90,30 @@ export default function CustomersClient() {
   }, [page, router]);
 
   const isViewOpen = viewCustomer !== null;
-  function openView(customer: Customer) {
-    setViewCustomer({ ...customer, orders: [] } as CustomerDetail);
+  function openView(customer: Customer, ordersPage = 1) {
+    const requestId = ++viewRequest.current;
+    if (ordersPage === 1) setViewCustomer({ ...customer, orders: [] } as CustomerDetail);
     setViewLoading(true);
+    setViewError(null);
     const session = getAdminSession();
     if (session === null) {
       setViewLoading(false);
       return;
     }
-    adminRequest(`/api/admin/customers/${customer.id}`, session)
+    adminRequest(`/api/admin/customers/${customer.id}?orders_page=${ordersPage}&orders_per_page=12`, session)
       .then(async (res) => {
+        if (requestId !== viewRequest.current) return;
+        if (res.status === 401) { clearAdminSession(); router.replace("/admin/login"); return; }
         if (res.ok) {
           const data = await res.json();
-          setViewCustomer(data.data);
-        }
+          if (requestId === viewRequest.current) setViewCustomer(data.data);
+        } else throw new Error("Could not load this customer's orders. Please try again.");
       })
-      .catch(() => {})
-      .finally(() => setViewLoading(false));
+      .catch(() => { if (requestId === viewRequest.current) setViewError("Could not load this customer's orders. Please try again."); })
+      .finally(() => { if (requestId === viewRequest.current) setViewLoading(false); });
   }
   function closeView() {
+    viewRequest.current += 1;
     setViewCustomer(null);
   }
   useEffect(() => {
@@ -321,7 +329,7 @@ export default function CustomersClient() {
               <p className="mt-4 text-sm text-neutral-500">Loading orders…</p>
             ) : viewCustomer.orders && viewCustomer.orders.length > 0 ? (
               <div className="mt-6">
-                <h3 className="text-sm font-medium">Orders ({viewCustomer.orders.length})</h3>
+                <h3 className="text-sm font-medium">Orders ({viewCustomer.orders_meta?.total ?? viewCustomer.orders.length})</h3>
                 <ul className="mt-2 divide-y divide-neutral-100 rounded-lg border border-neutral-200">
                   {viewCustomer.orders.map((order) => (
                     <li key={order.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
@@ -334,6 +342,18 @@ export default function CustomersClient() {
             ) : (
               !viewLoading && <p className="mt-4 text-sm text-neutral-500">No orders for this customer.</p>
             )}
+            {viewError ? <p role="alert" className="mt-4 text-sm text-red-700">{viewError}</p> : null}
+            {viewCustomer.orders_meta && viewCustomer.orders_meta.pages > 1 ? (
+              <nav aria-label="Customer order pages" className="mt-4 flex items-center gap-3 text-sm">
+                <button type="button" disabled={viewLoading || viewCustomer.orders_meta.page <= 1}
+                  onClick={() => openView(viewCustomer, viewCustomer.orders_meta!.page - 1)}
+                  className="rounded border border-neutral-300 px-3 py-2 disabled:opacity-40">Previous</button>
+                <span aria-live="polite">Page {viewCustomer.orders_meta.page} of {viewCustomer.orders_meta.pages}</span>
+                <button type="button" disabled={viewLoading || viewCustomer.orders_meta.page >= viewCustomer.orders_meta.pages}
+                  onClick={() => openView(viewCustomer, viewCustomer.orders_meta!.page + 1)}
+                  className="rounded border border-neutral-300 px-3 py-2 disabled:opacity-40">Next</button>
+              </nav>
+            ) : null}
           </div>
         </div>
       )}

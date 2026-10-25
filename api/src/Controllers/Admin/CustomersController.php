@@ -43,7 +43,8 @@ final class CustomersController extends Controller
     }
 
     /**
-     * GET /api/admin/customers/{id} — single customer with orders.
+     * GET /api/admin/customers/{id} — customer with paginated orders.
+     * orders_page defaults to 1; orders_per_page retains the legacy 100 default.
      */
     public function show(Request $request, array $params): never
     {
@@ -54,8 +55,9 @@ final class CustomersController extends Controller
             $this->error('Customer not found.', 404);
         }
 
-        // Get customer's orders via repository
-        $userOrders = $this->orders->paginateForUser($id, 1, 100);
+        $ordersPage = max(1, (int) $request->query('orders_page', 1));
+        $ordersPerPage = min(100, max(1, (int) $request->query('orders_per_page', 100)));
+        $userOrders = $this->orders->paginateForUser($id, $ordersPage, $ordersPerPage);
         $orders = [];
         foreach ($userOrders['items'] as $row) {
             $orders[] = [
@@ -78,6 +80,12 @@ final class CustomersController extends Controller
                 'email_verified' => $user->emailVerified,
                 'created_at' => $user->createdAt,
                 'orders' => $orders,
+                'orders_meta' => [
+                    'page' => $ordersPage,
+                    'per_page' => $ordersPerPage,
+                    'total' => $userOrders['total'],
+                    'pages' => (int) ceil($userOrders['total'] / $ordersPerPage),
+                ],
             ],
         ]);
     }
