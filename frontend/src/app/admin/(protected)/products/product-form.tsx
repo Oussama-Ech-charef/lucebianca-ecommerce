@@ -19,7 +19,7 @@ type Variant = {
   color: string;
   sku: string;
   price: string;
-  stock_quantity: number;
+  stock_quantity: number | string;
 };
 
 type AdminProductsResponse = {
@@ -37,6 +37,22 @@ type ProductFormProps = {
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8090";
+const MAX_STOCK = 4294967295;
+const validPrice = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
+
+function validateVariant(variant: Variant): Record<string, string> {
+  const errors: Record<string, string> = {};
+  for (const [field, limit] of [["size", 10], ["color", 50], ["sku", 60]] as const) {
+    if (!variant[field].trim() || Array.from(variant[field].trim()).length > limit) {
+      errors[field] = `${field.toUpperCase()} is required and must be at most ${limit} characters.`;
+    }
+  }
+  if (variant.price && !validPrice(variant.price)) errors.price = "Price must have at most 8 digits and 2 decimal places.";
+  if (!/^\d+$/.test(String(variant.stock_quantity)) || Number(variant.stock_quantity) > MAX_STOCK) {
+    errors.stock_quantity = `Stock must be a whole number between 0 and ${MAX_STOCK}.`;
+  }
+  return errors;
+}
 
 export default function ProductForm({ productId }: ProductFormProps) {
   const router = useRouter();
@@ -56,6 +72,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [metaDescription, setMetaDescription] = useState("");
   const [variants, setVariants] = useState<Variant[]>([]);
   const [existingVariants, setExistingVariants] = useState<Variant[]>([]);
+  const [originalStocks, setOriginalStocks] = useState<Record<number, number>>({});
+  const [stockConflictId, setStockConflictId] = useState<number | null>(null);
   const [newVariant, setNewVariant] = useState<Variant>({
     size: "",
     color: "",
@@ -318,6 +336,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
           setMetaDescription(product.meta_description || "");
           if (Array.isArray(product.variants)) {
             setExistingVariants(product.variants as Variant[]);
+            setOriginalStocks(Object.fromEntries(product.variants.map(variant => [variant.id, Number(variant.stock_quantity)])));
           }
           if (Array.isArray(product.images)) {
             setExistingImages(product.images as ProductImage[]);
@@ -397,6 +416,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
   }
 
   async function handleCreateVariant() {
+    const validation = validateVariant(newVariant);
+    if (Object.keys(validation).length > 0) { setVariantErrors(validation); return; }
     const session = getAdminSession();
     if (session === null) {
       setError("Your session has expired. Please sign in again.");
@@ -415,7 +436,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
             color: newVariant.color,
             sku: newVariant.sku,
             price: newVariant.price || null,
-            stock_quantity: newVariant.stock_quantity,
+            stock_quantity: Number(newVariant.stock_quantity),
           },
         }
       );
@@ -428,6 +449,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
       if (response.ok) {
         const result = await response.json();
         setExistingVariants([...existingVariants, result.data]);
+        setOriginalStocks(previous => ({ ...previous, [result.data.id]: Number(result.data.stock_quantity) }));
         setNewVariant({ size: "", color: "", sku: "", price: "", stock_quantity: 0 });
         setShowNewVariantForm(false);
         setVariantErrors({});
@@ -463,6 +485,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
   async function handleUpdateVariant(variant: Variant) {
     if (!variant.id) return;
+    const validation = validateVariant(variant);
+    if (Object.keys(validation).length > 0) { setError(Object.values(validation)[0]); return; }
     const session = getAdminSession();
     if (session === null) {
       setError("Your session has expired. Please sign in again.");
@@ -491,7 +515,9 @@ export default function ProductForm({ productId }: ProductFormProps) {
             color: variant.color,
             sku: variant.sku,
             price: variant.price || null,
-            stock_quantity: variant.stock_quantity,
+            ...(Number(variant.stock_quantity) !== originalStocks[variant.id]
+              ? { stock_quantity: Number(variant.stock_quantity), expected_stock_quantity: originalStocks[variant.id] }
+              : {}),
           },
         }
       );
@@ -502,13 +528,23 @@ export default function ProductForm({ productId }: ProductFormProps) {
         return;
       }
       if (response.ok) {
+        const result = await response.json();
+        if (result.data) {
+          setExistingVariants(previous => previous.map(row => row.id === variant.id ? result.data : row));
+          setOriginalStocks(previous => ({ ...previous, [variant.id!]: Number(result.data.stock_quantity) }));
+        }
+        setStockConflictId(null);
         setError(null);
       } else if (response.status === 422) {
         const result = await response.json();
         setError("Validation failed. Please check the variant fields.");
         console.error(result.errors);
       } else if (response.status === 409) {
-        setError("A variant SKU or size/color combination already exists.");
+        const result = await response.json().catch(() => null);
+        if (result?.code === "stock_changed") {
+          setStockConflictId(variant.id);
+          setError("Stock changed since this product was loaded. Reload current stock and review your edit before saving again.");
+        } else setError("A variant SKU or size/color combination already exists.");
       } else {
         setError("Failed to update variant.");
       }
@@ -561,6 +597,27 @@ export default function ProductForm({ productId }: ProductFormProps) {
     setError(null);
     setErrors({});
 
+    const validation: Record<string, string> = {};
+    for (const [field, value, limit] of [["name", name, 150], ["slug", slug, 180], ["meta_title", metaTitle, 160], ["meta_description", metaDescription, 320]] as const) {
+      if ((field !== "slug" && !value.trim()) || Array.from(value.trim()).length > limit) {
+        validation[field] = `This field must ${field === "slug" ? "be" : "be present and be"} at most ${limit} characters.`;
+      }
+    }
+    if (new TextEncoder().encode(description).length > 65535) validation.description = "Description exceeds the database text limit.";
+    if (!validPrice(basePrice)) validation.base_price = "Enter a valid base price with at most 2 decimal places.";
+    if (salePrice && (!validPrice(salePrice) || Number(salePrice) <= 0 || Number(salePrice) >= Number(basePrice))) {
+      validation.sale_price = "Sale price must be greater than zero and less than the final base price.";
+    }
+    if (!isEdit) variants.forEach((variant, index) => {
+      for (const [field, message] of Object.entries(validateVariant(variant))) validation[`variants.${index}.${field}`] = message;
+    });
+    if (Object.keys(validation).length > 0) {
+      setErrors(validation);
+      setError(Object.values(validation)[0]);
+      setLoading(false);
+      return;
+    }
+
     const session = getAdminSession();
     if (session === null) {
       setError("Your session has expired. Please sign in again.");
@@ -594,7 +651,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
     };
 
     if (!isEdit && variants.length > 0) {
-      payload.variants = variants;
+      payload.variants = variants.map(variant => ({ ...variant, stock_quantity: Number(variant.stock_quantity) }));
     }
 
     try {
@@ -657,8 +714,10 @@ export default function ProductForm({ productId }: ProductFormProps) {
       </h1>
 
       {error && (
-        <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
+          {stockConflictId !== null ? <button type="button" onClick={() => window.location.reload()}
+            className="mt-2 block font-medium underline underline-offset-4">Reload current stock</button> : null}
         </div>
       )}
 
@@ -669,6 +728,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
           </label>
           <input
             id="name"
+            maxLength={150}
             type="text"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -684,6 +744,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
           </label>
           <input
             id="slug"
+            maxLength={180}
             type="text"
             value={slug}
             onChange={(e) => setSlug(e.target.value)}
@@ -772,6 +833,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
           </label>
           <input
             id="meta_title"
+            maxLength={160}
             type="text"
             value={metaTitle}
             onChange={(e) => setMetaTitle(e.target.value)}
@@ -789,6 +851,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
           </label>
           <textarea
             id="meta_description"
+            maxLength={320}
             rows={2}
             value={metaDescription}
             onChange={(e) => setMetaDescription(e.target.value)}
@@ -1027,6 +1090,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
                   <div className="grid grid-cols-2 gap-3">
                     <select
+                      aria-label={`Size for variant ${index + 1}`}
                       value={variant.size ?? ""}
                       onChange={(e) => updateExistingVariant(index, "size", e.target.value)}
                       className={inputClass}
@@ -1039,6 +1103,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
                       ))}
                     </select>
                     <select
+                      aria-label={`Color for variant ${index + 1}`}
                       value={variant.color ?? ""}
                       onChange={(e) => updateExistingVariant(index, "color", e.target.value)}
                       className={inputClass}
@@ -1053,6 +1118,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="SKU"
+                      maxLength={60}
+                      aria-label={`SKU for variant ${index + 1}`}
                       value={variant.sku ?? ""}
                       onChange={(e) => updateExistingVariant(index, "sku", e.target.value)}
                       className={inputClass}
@@ -1060,6 +1127,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="Price (optional)"
+                      maxLength={11}
+                      aria-label={`Price for variant ${index + 1}`}
                       value={variant.price ?? ""}
                       onChange={(e) => updateExistingVariant(index, "price", e.target.value)}
                       className={inputClass}
@@ -1067,9 +1136,13 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="number"
                       placeholder="Stock"
+                      min={0}
+                      max={MAX_STOCK}
+                      step={1}
+                      aria-label={`Stock for variant ${index + 1}`}
                       value={variant.stock_quantity ?? 0}
                       onChange={(e) =>
-                        updateExistingVariant(index, "stock_quantity", parseInt(e.target.value, 10) || 0)
+                        updateExistingVariant(index, "stock_quantity", e.target.value)
                       }
                       className={inputClass}
                     />
@@ -1096,6 +1169,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
                   <p className="mb-2 text-sm font-medium">Add new variant</p>
                   <div className="grid grid-cols-2 gap-3">
                     <select
+                      aria-label="Size for new variant"
                       value={newVariant.size ?? ""}
                       onChange={(e) => setNewVariant({ ...newVariant, size: e.target.value })}
                       className={inputClass}
@@ -1111,6 +1185,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
                       )}
                     </select>
                     <select
+                      aria-label="Color for new variant"
                       value={newVariant.color ?? ""}
                       onChange={(e) => setNewVariant({ ...newVariant, color: e.target.value })}
                       className={inputClass}
@@ -1128,6 +1203,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="SKU"
+                      maxLength={60}
+                      aria-label="SKU for new variant"
                       value={newVariant.sku ?? ""}
                       onChange={(e) => setNewVariant({ ...newVariant, sku: e.target.value })}
                       className={inputClass}
@@ -1135,6 +1212,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="Price (optional)"
+                      maxLength={11}
+                      aria-label="Price for new variant"
                       value={newVariant.price ?? ""}
                       onChange={(e) => setNewVariant({ ...newVariant, price: e.target.value })}
                       className={inputClass}
@@ -1142,9 +1221,13 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="number"
                       placeholder="Stock"
+                      min={0}
+                      max={MAX_STOCK}
+                      step={1}
+                      aria-label="Stock for new variant"
                       value={newVariant.stock_quantity ?? 0}
                       onChange={(e) =>
-                        setNewVariant({ ...newVariant, stock_quantity: parseInt(e.target.value, 10) || 0 })
+                        setNewVariant({ ...newVariant, stock_quantity: e.target.value })
                       }
                       className={inputClass}
                     />
@@ -1158,6 +1241,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                   {variantErrors.color && (
                     <p className="mt-1 text-xs text-red-600">{variantErrors.color}</p>
                   )}
+                  {variantErrors.price ? <p className="mt-1 text-xs text-red-600">{variantErrors.price}</p> : null}
+                  {variantErrors.stock_quantity ? <p className="mt-1 text-xs text-red-600">{variantErrors.stock_quantity}</p> : null}
                   <div className="mt-3 flex gap-2">
                     <button
                       type="button"
@@ -1197,6 +1282,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
                   <div className="grid grid-cols-2 gap-3">
                     <select
+                      aria-label={`Size for variant ${index + 1}`}
                       value={variant.size ?? ""}
                       onChange={(e) => updateVariant(index, "size", e.target.value)}
                       className={inputClass}
@@ -1209,6 +1295,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
                       ))}
                     </select>
                     <select
+                      aria-label={`Color for variant ${index + 1}`}
                       value={variant.color ?? ""}
                       onChange={(e) => updateVariant(index, "color", e.target.value)}
                       className={inputClass}
@@ -1223,6 +1310,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="SKU"
+                      maxLength={60}
+                      aria-label={`SKU for variant ${index + 1}`}
                       value={variant.sku ?? ""}
                       onChange={(e) => updateVariant(index, "sku", e.target.value)}
                       className={inputClass}
@@ -1230,6 +1319,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="text"
                       placeholder="Price (optional)"
+                      maxLength={11}
+                      aria-label={`Price for variant ${index + 1}`}
                       value={variant.price ?? ""}
                       onChange={(e) => updateVariant(index, "price", e.target.value)}
                       className={inputClass}
@@ -1237,9 +1328,13 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <input
                       type="number"
                       placeholder="Stock"
+                      min={0}
+                      max={MAX_STOCK}
+                      step={1}
+                      aria-label={`Stock for variant ${index + 1}`}
                       value={variant.stock_quantity ?? 0}
                       onChange={(e) =>
-                        updateVariant(index, "stock_quantity", parseInt(e.target.value, 10) || 0)
+                        updateVariant(index, "stock_quantity", e.target.value)
                       }
                       className={inputClass}
                     />

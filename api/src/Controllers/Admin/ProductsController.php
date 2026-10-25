@@ -7,6 +7,7 @@ use App\Core\ConflictException;
 use App\Core\Database;
 use App\Core\Request;
 use App\Core\Slugger;
+use App\Core\ValidationException;
 use App\Core\Validator;
 use App\Controllers\Controller;
 use App\Models\Product;
@@ -85,6 +86,7 @@ final class ProductsController extends Controller
      */
     public function store(Request $request): never
     {
+        $this->validateProductBoundary($request->all());
         $name      = trim((string) $request->input('name', ''));
         $basePrice = (string) $request->input('base_price', '');
         $salePrice = trim((string) $request->input('sale_price', ''));
@@ -109,11 +111,11 @@ final class ProductsController extends Controller
         );
 
         // base_price is DECIMAL(10,2); accept up to two decimals, no sign.
-        if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/', $basePrice)) {
+        if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/D', $basePrice)) {
             $errors['base_price'] = 'Base price must be a valid amount (max 2 decimals).';
         }
 
-        if ($salePrice !== '' && !preg_match('/^\d{1,8}(\.\d{1,2})?$/', $salePrice)) {
+        if ($salePrice !== '' && !preg_match('/^\d{1,8}(\.\d{1,2})?$/D', $salePrice)) {
             $errors['sale_price'] = 'Sale price must be a valid amount (max 2 decimals).';
         }
 
@@ -182,7 +184,7 @@ final class ProductsController extends Controller
                     $seenCombos[$combo] = true;
 
                     $price = $v['price'] ?? null;
-                    if ($price !== null && $price !== '' && !preg_match('/^\d{1,8}(\.\d{1,2})?$/', (string) $price)) {
+                    if ($price !== null && $price !== '' && !preg_match('/^\d{1,8}(\.\d{1,2})?$/D', (string) $price)) {
                         $errors["variants.{$i}.price"] = 'Price must be a valid amount (max 2 decimals).';
                     }
 
@@ -213,13 +215,17 @@ final class ProductsController extends Controller
         // --- Slug: use the provided one, or auto-generate from name. ---
         $givenSlug = trim((string) ($request->input('slug') ?? ''));
         $baseSlug  = Slugger::make($givenSlug !== '' ? $givenSlug : $name);
+        if (mb_strlen($baseSlug) > 180) {
+            throw new ValidationException(['slug' => 'Slug must be at most 180 characters.']);
+        }
         $slug      = $baseSlug;
         $n         = 2;
         while ($this->products->slugExists($slug)) {
             if ($givenSlug !== '') {
                 throw new ConflictException('Slug already exists.');
             }
-            $slug = "{$baseSlug}-{$n}";
+            $suffix = '-' . $n;
+            $slug = rtrim(substr($baseSlug, 0, 180 - strlen($suffix)), '-') . $suffix;
             $n++;
         }
 
@@ -251,9 +257,11 @@ final class ProductsController extends Controller
             }
 
             $pdo->commit();
-        } catch (PDOException $e) {
-            $pdo->rollBack();
-            if ((string) $e->getCode() === '23000') {
+        } catch (\Throwable $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            if ($e instanceof PDOException && (string) $e->getCode() === '23000') {
                 // Duplicate SKU (uq_variant_sku) or size/color combo (uq_variant_combo).
                 throw new ConflictException('A variant SKU or size/color combination already exists.');
             }
@@ -278,6 +286,7 @@ final class ProductsController extends Controller
      */
     public function update(Request $request, array $params): never
     {
+        $this->validateProductBoundary($request->all());
         $id      = (int) ($params['id'] ?? 0);
         $product = $this->products->findById($id);
         if ($product === null) {
@@ -301,6 +310,8 @@ final class ProductsController extends Controller
             $slug = Slugger::make((string) $body['slug'], Slugger::make($product->name));
             if ($slug === '') {
                 $errors['slug'] = 'Slug is invalid.';
+            } elseif (strlen($slug) > 180) {
+                $errors['slug'] = 'Slug must be at most 180 characters.';
             } elseif ($this->products->slugExists($slug, $id)) {
                 throw new ConflictException('Slug already exists.');
             } else {
@@ -315,7 +326,7 @@ final class ProductsController extends Controller
 
         if (isset($body['base_price'])) {
             $price = (string) $body['base_price'];
-            if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/', $price)) {
+            if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/D', $price)) {
                 $errors['base_price'] = 'Base price must be a valid amount (max 2 decimals).';
             } else {
                 $fields['base_price'] = $price;
@@ -327,20 +338,14 @@ final class ProductsController extends Controller
             if ($salePrice === '') {
                 $fields['sale_price'] = null;
             } else {
-                if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/', $salePrice)) {
+                if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/D', $salePrice)) {
                     $errors['sale_price'] = 'Sale price must be a valid amount (max 2 decimals).';
                 } elseif ((float) $salePrice <= 0) {
                     $errors['sale_price'] = 'Sale price must be greater than 0.';
                 } else {
-                    // Compare against the new base_price if supplied in this request, otherwise the current one.
-                    $baseForSale = isset($body['base_price'])
-                        ? (string) $body['base_price']
-                        : $product->basePrice;
-                    if ((float) $salePrice >= (float) $baseForSale) {
-                        $errors['sale_price'] = 'Sale price must be strictly less than base price.';
-                    } else {
-                        $fields['sale_price'] = $salePrice;
-                    }
+                    // The repository validates the final merged pair while
+                    // holding the product row lock, including base-only edits.
+                    $fields['sale_price'] = $salePrice;
                 }
             }
         }
@@ -451,6 +456,7 @@ final class ProductsController extends Controller
      */
     public function storeVariant(Request $request, array $params): never
     {
+        $this->validateVariantBoundary($request->all());
         $productId = (int) ($params['id'] ?? 0);
         $product   = $this->products->findById($productId);
         if ($product === null) {
@@ -474,7 +480,7 @@ final class ProductsController extends Controller
         if ($sku === '') {
             $errors['sku'] = 'SKU is required.';
         }
-        if ($price !== null && !preg_match('/^\d{1,8}(\.\d{1,2})?$/', $price)) {
+        if ($price !== null && !preg_match('/^\d{1,8}(\.\d{1,2})?$/D', $price)) {
             $errors['price'] = 'Price must be a valid amount (max 2 decimals).';
         }
         if (!ctype_digit((string) $stock)) {
@@ -510,6 +516,7 @@ final class ProductsController extends Controller
      */
     public function updateVariant(Request $request, array $params): never
     {
+        $this->validateVariantBoundary($request->all(), '', true);
         $id      = (int) ($params['id'] ?? 0);
         $variant = $this->variants->findById($id);
         if ($variant === null) {
@@ -548,7 +555,7 @@ final class ProductsController extends Controller
             $price = $body['price'];
             if ($price === null || $price === '') {
                 $fields['price'] = null;
-            } elseif (!preg_match('/^\d{1,8}(\.\d{1,2})?$/', (string) $price)) {
+            } elseif (!preg_match('/^\d{1,8}(\.\d{1,2})?$/D', (string) $price)) {
                 $errors['price'] = 'Price must be a valid amount (max 2 decimals).';
             } else {
                 $fields['price'] = (string) $price;
@@ -573,7 +580,14 @@ final class ProductsController extends Controller
         }
 
         try {
-            $this->variants->update($id, $fields);
+            $this->variants->update($id, $fields,
+                array_key_exists('stock_quantity', $fields) ? (int) $body['expected_stock_quantity'] : null);
+        } catch (ConflictException $e) {
+            $latest = $this->variants->findById($id);
+            if ($latest === null) {
+                $this->error('Variant not found.', 404);
+            }
+            $this->error($e->getMessage(), 409, ['code' => 'stock_changed', 'current_stock_quantity' => $latest->stockQuantity]);
         } catch (PDOException $e) {
             if ((string) $e->getCode() === '23000') {
                 $this->error('A variant SKU or size/color combination already exists.', 409);
@@ -719,5 +733,109 @@ final class ProductsController extends Controller
 
         $this->cache->clear();
         $this->json(['data' => ['product_id' => $id, 'images' => $inserted]], 201);
+    }
+
+    /** Reject unsupported types and database overflows before scalar casts. */
+    private function validateProductBoundary(array $body): void
+    {
+        $errors = [];
+        foreach (['name' => 150, 'slug' => 180, 'meta_title' => 160, 'meta_description' => 320] as $field => $maximum) {
+            if (!array_key_exists($field, $body)) {
+                continue;
+            }
+            if (!is_string($body[$field])) {
+                $errors[$field] = 'Value must be text.';
+            } elseif (mb_strlen(trim($body[$field])) > $maximum) {
+                $errors[$field] = 'Value must be at most ' . $maximum . ' characters.';
+            }
+        }
+        if (array_key_exists('description', $body) && $body['description'] !== null) {
+            if (!is_string($body['description'])) {
+                $errors['description'] = 'Description must be text or null.';
+            } elseif (strlen($body['description']) > 65535) {
+                $errors['description'] = 'Description must fit within 65535 UTF-8 bytes.';
+            }
+        }
+        foreach (['base_price', 'sale_price'] as $field) {
+            if (array_key_exists($field, $body)
+                && !(($field === 'sale_price' && $body[$field] === null) || $this->isPriceScalar($body[$field]))) {
+                $errors[$field] = 'Price must be a decimal amount.';
+            }
+        }
+        if (array_key_exists('category_id', $body) && $body['category_id'] !== null && $body['category_id'] !== ''
+            && !$this->isUnsignedInteger($body['category_id'], 1)) {
+            $errors['category_id'] = 'Category must be a valid positive integer.';
+        }
+        if (array_key_exists('is_active', $body) && !is_bool($body['is_active'])
+            && !in_array($body['is_active'], [0, 1, '0', '1'], true)) {
+            $errors['is_active'] = 'is_active must be 0 or 1.';
+        }
+        if (array_key_exists('variants', $body) && is_array($body['variants'])) {
+            foreach ($body['variants'] as $index => $variant) {
+                if (!is_array($variant)) {
+                    $errors['variants.' . $index] = 'Each variant must be an object.';
+                    continue;
+                }
+                $errors += $this->variantBoundaryErrors($variant, 'variants.' . $index . '.');
+            }
+        }
+        if ($errors !== []) {
+            throw new ValidationException($errors);
+        }
+    }
+
+    private function validateVariantBoundary(array $body, string $prefix = '', bool $requireStockExpectation = false): void
+    {
+        $errors = $this->variantBoundaryErrors($body, $prefix, $requireStockExpectation);
+        if ($errors !== []) {
+            throw new ValidationException($errors);
+        }
+    }
+
+    private function variantBoundaryErrors(array $body, string $prefix = '', bool $requireStockExpectation = false): array
+    {
+        $errors = [];
+        foreach (['size' => 10, 'color' => 50, 'sku' => 60] as $field => $maximum) {
+            if (!array_key_exists($field, $body)) {
+                continue;
+            }
+            if (!is_string($body[$field])) {
+                $errors[$prefix . $field] = 'Value must be text.';
+            } elseif (mb_strlen(trim($body[$field])) > $maximum) {
+                $errors[$prefix . $field] = 'Value must be at most ' . $maximum . ' characters.';
+            }
+        }
+        if (array_key_exists('price', $body) && $body['price'] !== null && !$this->isPriceScalar($body['price'])) {
+            $errors[$prefix . 'price'] = 'Price must be a decimal amount or null.';
+        }
+        if (array_key_exists('stock_quantity', $body)) {
+            if (!$this->isUnsignedInteger($body['stock_quantity'])) {
+                $errors[$prefix . 'stock_quantity'] = 'Stock quantity must be an integer between 0 and 4294967295.';
+            }
+            if ($requireStockExpectation
+                && (!array_key_exists('expected_stock_quantity', $body) || !$this->isUnsignedInteger($body['expected_stock_quantity']))) {
+                $errors[$prefix . 'expected_stock_quantity'] = 'Reload the current stock before changing its quantity.';
+            }
+        }
+        return $errors;
+    }
+
+    private function isPriceScalar(mixed $value): bool
+    {
+        return is_string($value) || is_int($value) || (is_float($value) && is_finite($value));
+    }
+
+    private function isUnsignedInteger(mixed $value, int $minimum = 0): bool
+    {
+        if (is_int($value)) {
+            return $value >= $minimum && $value <= 4294967295;
+        }
+        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
+            return false;
+        }
+        $digits = ltrim($value, '0');
+        $digits = $digits === '' ? '0' : $digits;
+        return (strlen($digits) < 10 || (strlen($digits) === 10 && strcmp($digits, '4294967295') <= 0))
+            && (int) $digits >= $minimum;
     }
 }

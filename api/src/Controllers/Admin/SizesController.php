@@ -26,13 +26,14 @@ final class SizesController extends Controller
 
     public function store(Request $request): never
     {
-        $name = trim((string) $request->input('name', ''));
+        $input = $request->input('name');
+        $name = is_string($input) ? trim($input) : '';
 
         if ($name === '') {
             $this->error('Validation failed.', 422, ['errors' => ['name' => 'Name is required.']]);
         }
-        if (mb_strlen($name) > 50) {
-            $this->error('Validation failed.', 422, ['errors' => ['name' => 'Name must be at most 50 characters.']]);
+        if (mb_strlen($name) > 10) {
+            $this->error('Validation failed.', 422, ['errors' => ['name' => 'Name must be at most 10 characters.']]);
         }
         if (mb_strlen($name) < 1) {
             $this->error('Validation failed.', 422, ['errors' => ['name' => 'Name is required.']]);

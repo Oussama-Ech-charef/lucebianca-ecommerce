@@ -2,6 +2,8 @@
 
 namespace App\Repositories;
 
+use App\Core\ConflictException;
+use App\Core\ValidationException;
 use App\Models\Product;
 
 /**
@@ -137,9 +139,9 @@ final class ProductRepository extends Repository
      *
      * @return Product|null Null when the id does not exist.
      */
-    public function findById(int $id): ?Product
+    public function findById(int $id, bool $forUpdate = false): ?Product
     {
-        $stmt = $this->db->prepare('SELECT * FROM products WHERE id = :id LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM products WHERE id = :id LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
         $stmt->execute();
 
@@ -212,6 +214,34 @@ final class ProductRepository extends Repository
      *                      category_id, is_active, meta_title, meta_description.
      */
     public function update(int $id, array $fields): void
+    {
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+        try {
+            $current = $this->findById($id, true);
+            if ($current === null) {
+                throw new ConflictException('Product not found.');
+            }
+            $base = $fields['base_price'] ?? $current->basePrice;
+            $sale = array_key_exists('sale_price', $fields) ? $fields['sale_price'] : $current->salePrice;
+            if ($sale !== null && $sale !== '' && ((float) $sale <= 0 || (float) $sale >= (float) $base)) {
+                throw new ValidationException(['sale_price' => 'Sale price must be greater than 0 and strictly less than the final base price.']);
+            }
+            $this->writeFields($id, $fields);
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    private function writeFields(int $id, array $fields): void
     {
         $allowed = [
             'name'             => 'string',

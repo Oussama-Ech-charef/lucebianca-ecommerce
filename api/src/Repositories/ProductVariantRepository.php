@@ -2,6 +2,8 @@
 
 namespace App\Repositories;
 
+use App\Core\ConflictException;
+use App\Core\ValidationException;
 use App\Models\Variant;
 
 /**
@@ -85,7 +87,40 @@ final class ProductVariantRepository extends Repository
      *
      * @param array<string, mixed> $fields Subset of size, color, sku, price, stock_quantity
      */
-    public function update(int $id, array $fields): void
+    public function update(int $id, array $fields, ?int $expectedStockQuantity = null): void
+    {
+        $changesStock = array_key_exists('stock_quantity', $fields);
+        if ($changesStock && $expectedStockQuantity === null) {
+            throw new ValidationException(['expected_stock_quantity' => 'Reload the current stock before changing its quantity.']);
+        }
+        $ownsTransaction = $changesStock && !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+        try {
+            if ($changesStock) {
+                $locked = $this->db->prepare('SELECT stock_quantity FROM product_variants WHERE id = :id FOR UPDATE');
+                $locked->bindValue(':id', $id, \PDO::PARAM_INT);
+                $locked->execute();
+                $stock = $locked->fetchColumn();
+                $locked->closeCursor();
+                if ($stock === false || (int) $stock !== $expectedStockQuantity) {
+                    throw new ConflictException('Stock changed while this variant was open. Reload and review the current quantity.');
+                }
+            }
+            $this->writeFields($id, $fields, $changesStock ? $expectedStockQuantity : null);
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    private function writeFields(int $id, array $fields, ?int $expectedStockQuantity): void
     {
         $allowed = ['size', 'color', 'sku', 'price', 'stock_quantity'];
         $sets = [];
@@ -98,8 +133,12 @@ final class ProductVariantRepository extends Repository
         if ($sets === []) {
             return;
         }
-        $stmt = $this->db->prepare('UPDATE product_variants SET ' . implode(', ', $sets) . ' WHERE id = :id');
+        $stmt = $this->db->prepare('UPDATE product_variants SET ' . implode(', ', $sets) . ' WHERE id = :id'
+            . ($expectedStockQuantity !== null ? ' AND stock_quantity = :expected_stock' : ''));
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
+        if ($expectedStockQuantity !== null) {
+            $stmt->bindValue(':expected_stock', $expectedStockQuantity, \PDO::PARAM_INT);
+        }
         foreach ($fields as $key => $value) {
             if (!in_array($key, $allowed, true)) {
                 continue;
