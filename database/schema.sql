@@ -27,6 +27,7 @@ CREATE TABLE users (
   email_verification_expires_at DATETIME     NULL,                -- 005: 24 h expiry
   password_reset_hash          CHAR(64)      NULL,                -- 017: SHA-256 of one-time reset token, single-use
   password_reset_expires_at    DATETIME      NULL,                -- 017: 1 h expiry
+  credential_version           INT UNSIGNED  NOT NULL DEFAULT 0,  -- 022: immediate customer access-token revocation
   created_at                   TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_users_email (email),
   UNIQUE KEY uq_users_google_id (google_id),
@@ -141,6 +142,7 @@ CREATE TABLE orders (
   lookup_token     VARCHAR(64)   NOT NULL,            -- 015: non-guessable single-purpose token for guest lookup (hex, 64 chars)
   payment_method   ENUM('card','cod','whatsapp') NOT NULL,  -- the agreed-on options
   payment_status   ENUM('pending','paid','failed') NOT NULL DEFAULT 'pending', -- pending until card callback success or admin confirms (COD/WhatsApp are NOT auto-paid)
+  payment_tracking_version TINYINT UNSIGNED NOT NULL DEFAULT 0, -- 023: new application orders require a registered attempt
   inventory_released_at DATETIME NULL, -- 020: set once when reserved stock is restored (failed/cancelled/expired); guards idempotent release
   created_at       TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   KEY idx_orders_user (user_id),
@@ -166,6 +168,14 @@ CREATE TABLE order_items (
   product_variant_id INT UNSIGNED  NOT NULL,
   quantity           SMALLINT UNSIGNED NOT NULL DEFAULT 1,
   price_at_purchase  DECIMAL(10,2) NOT NULL,
+  snapshot_version   TINYINT UNSIGNED NOT NULL DEFAULT 0, -- 025: 1 = captured metadata, including a deliberately NULL image
+  product_id_at_purchase INT UNSIGNED NULL,
+  product_name_at_purchase VARCHAR(150) NULL,
+  product_slug_at_purchase VARCHAR(180) NULL,
+  sku_at_purchase    VARCHAR(60) NULL,
+  size_at_purchase   VARCHAR(10) NULL,
+  color_at_purchase  VARCHAR(50) NULL,
+  image_url_at_purchase VARCHAR(500) NULL,
   KEY idx_items_order (order_id),
   KEY idx_items_variant (product_variant_id),  -- FIX: explicit index, product lookups by variant stay fast
   CONSTRAINT fk_items_order FOREIGN KEY (order_id)
@@ -329,4 +339,37 @@ CREATE TABLE schema_migrations (
   checksum CHAR(64) NOT NULL,
   applied_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_schema_migrations_filename (filename)
+) ENGINE=InnoDB;
+
+-- 20) payment_attempts: persisted references isolate retries and callback replays.
+CREATE TABLE payment_attempts (
+  id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  order_id INT UNSIGNED NOT NULL,
+  reference VARCHAR(80) NOT NULL,
+  amount DECIMAL(10,2) NOT NULL,
+  currency CHAR(3) NOT NULL DEFAULT '504',
+  provider ENUM('cmi','stripe') NOT NULL DEFAULT 'cmi',
+  provider_reference VARCHAR(255) NULL,
+  provider_expires_at DATETIME NULL,
+  reconciliation_required TINYINT(1) NOT NULL DEFAULT 0,
+  reconciliation_reason VARCHAR(100) NULL,
+  status ENUM('pending','paid','failed','cancelled','expired') NOT NULL DEFAULT 'pending',
+  transaction_id VARCHAR(255) NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  completed_at DATETIME NULL,
+  UNIQUE KEY uq_payment_attempt_reference (reference),
+  UNIQUE KEY uq_payment_provider_reference (provider, provider_reference),
+  KEY idx_payment_attempt_order (order_id, id),
+  CONSTRAINT fk_payment_attempt_order FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 21) checkout_requests: atomic order-placement replay protection.
+CREATE TABLE checkout_requests (
+  idempotency_key_hash CHAR(64) NOT NULL PRIMARY KEY,
+  request_hash CHAR(64) NOT NULL,
+  order_id INT UNSIGNED NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY idx_checkout_requests_order (order_id),
+  CONSTRAINT fk_checkout_requests_order FOREIGN KEY (order_id)
+    REFERENCES orders(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
