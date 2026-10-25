@@ -3,6 +3,8 @@ import type { MetadataRoute } from "next";
 import { SITE_URL } from "@/lib/site";
 import { fetchProducts } from "@/lib/storefront";
 
+export const dynamic = "force-dynamic";
+
 /**
  * /sitemap.xml (phase 11 — SEO, extended phase 14). Static entries for the
  * storefront root, shop and the info/legal pages, plus one entry per active

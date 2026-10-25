@@ -5,6 +5,8 @@ import { fetchNewArrivals, fetchSpecialOffers } from "@/lib/storefront";
 import type { ShopProduct } from "@/lib/types";
 import ProductCard from "./shop/product-card";
 
+export const dynamic = "force-dynamic";
+
 export default async function Home() {
   // New Arrivals: newest 8 active products (paginated endpoint would also work,
   // but dedicated helper keeps intent clear and avoids fetching extra data).
