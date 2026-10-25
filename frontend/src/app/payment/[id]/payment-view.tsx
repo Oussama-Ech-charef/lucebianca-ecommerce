@@ -10,22 +10,24 @@ import {
   fetchPaymentStatus,
   formatPrice,
   initiateCardPayment,
+  redirectToCardPayment,
 } from "@/lib/storefront";
 
-type Phase = "loading" | "ready" | "redirecting" | "polling" | "paid" | "failed" | "error";
+type Phase = "loading" | "ready" | "redirecting" | "polling" | "paid" | "failed" | "review" | "error";
 
 export default function PaymentView({ orderId }: { orderId: string }) {
   const searchParams = useSearchParams();
   const lookupToken = searchParams.get("token") ?? undefined;
-  // CMI customer return hint (okUrl/failUrl land here with ?pay=...).
+  // The customer return hint never proves whether a payment succeeded.
   // Informational only: the AUTHORITATIVE state always comes from polling
   // GET /api/payments/status (which reflects the server-to-server callback).
   const payHint = searchParams.get("pay");
-  const returnedFromCmi = payHint === "success" || payHint === "failure";
+  const returnedFromGateway = payHint === "success" || payHint === "failure";
   const [phase, setPhase] = useState<Phase>("loading");
   const [message, setMessage] = useState<string | null>(null);
   const [total, setTotal] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(0);
+  const [canRetry, setCanRetry] = useState(false);
   const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const stopPolling = useCallback(() => {
@@ -39,7 +41,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
 
   const pollStatus = useCallback(async () => {
     setPhase("polling");
-    setMessage("Waiting for CMI confirmation — this updates automatically.");
+    setMessage("Waiting for payment confirmation — this updates automatically.");
     let tries = 0;
     stopPolling();
     pollTimer.current = setInterval(async () => {
@@ -52,20 +54,31 @@ export default function PaymentView({ orderId }: { orderId: string }) {
           getCustomerSession()?.token,
         );
         setTotal(res.data.total_amount);
-        if (res.data.payment_status === "paid") {
+        setCanRetry(res.data.can_retry === true);
+        if (res.data.reconciliation_required) {
+          stopPolling();
+          setPhase("review");
+          setMessage("The store needs to review this payment. Please contact us before trying again.");
+        } else if (res.data.payment_status === "paid") {
           stopPolling();
           setPhase("paid");
         } else if (res.data.payment_status === "failed") {
           stopPolling();
           setPhase("failed");
           setMessage(
-            "The card payment failed and reserved stock was released. You can retry below or choose another method.",
+            res.data.can_retry
+              ? "The card payment did not complete. You can retry securely below."
+              : "This payment cannot be retried. Please contact the store for help.",
           );
+        } else if (res.data.status === "cancelled") {
+          stopPolling();
+          setPhase("error");
+          setMessage("This order was cancelled. Please contact the store if you need help.");
         } else if (tries >= 40) {
-          // ~2 min of polling; CMI callbacks can lag — keep the page usable.
+          // Provider confirmation can lag; keep the order link available.
           stopPolling();
           setMessage(
-            "Still pending — CMI can take a few minutes. Keep this page open or check the confirmation link later.",
+            "Still pending — confirmation can take a few minutes. Check your order again later.",
           );
         }
       } catch (e) {
@@ -79,7 +92,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
   }, [orderId, lookupToken, stopPolling]);
 
   // Initial status check: already-paid orders skip straight to confirmation.
-  // When returning from CMI (?pay=...), start polling automatically — the
+  // When returning from Checkout (?pay=...), start polling automatically — the
   // server callback may still be in flight, so "pending" is expected, not an
   // error. Without the hint the page stays in "ready" for an explicit click.
   useEffect(() => {
@@ -88,17 +101,29 @@ export default function PaymentView({ orderId }: { orderId: string }) {
       .then((res) => {
         if (cancelled) return;
         setTotal(res.data.total_amount);
-        if (res.data.payment_status === "paid") {
+        setCanRetry(res.data.can_retry === true);
+        if (res.data.reconciliation_required) {
+          setPhase("review");
+          setMessage("The store needs to review this payment. Please contact us before trying again.");
+        } else if (res.data.payment_status === "paid") {
           setPhase("paid");
         } else if (res.data.payment_status === "failed") {
           setPhase("failed");
           setMessage(
-            "The card payment failed and reserved stock was released. You can retry below or choose another method.",
+            res.data.can_retry
+              ? "The card payment did not complete. You can retry securely below."
+              : "This payment cannot be retried. Please contact the store for help.",
           );
-        } else if (returnedFromCmi) {
+        } else if (res.data.status === "cancelled") {
+          setPhase("error");
+          setMessage("This order was cancelled. Please contact the store if you need help.");
+        } else if (returnedFromGateway) {
           void pollStatus();
         } else {
           setPhase("ready");
+          if (payHint === "cancelled") {
+            setMessage("You left Checkout without completing payment. You can continue when ready.");
+          }
         }
       })
       .catch((e) => {
@@ -111,7 +136,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [orderId, lookupToken, returnedFromCmi, pollStatus]);
+  }, [orderId, lookupToken, returnedFromGateway, payHint, pollStatus]);
 
   async function handlePayNow() {
     setPhase("redirecting");
@@ -122,22 +147,11 @@ export default function PaymentView({ orderId }: { orderId: string }) {
         lookupToken,
         getCustomerSession()?.token,
       );
-      const form = document.createElement("form");
-      form.method = "POST";
-      form.action = initiation.data.gateway_url;
-      form.style.display = "none";
-      for (const [key, value] of Object.entries(initiation.data.form_fields)) {
-        const input = document.createElement("input");
-        input.type = "hidden";
-        input.name = key;
-        input.value = String(value);
-        form.appendChild(input);
-      }
-      document.body.appendChild(form);
       // Start polling in case the customer returns via back-navigation.
       void pollStatus();
-      form.submit();
+      redirectToCardPayment(initiation.data, Number(orderId));
     } catch (e) {
+      stopPolling();
       setPhase("error");
       setMessage(
         e instanceof ApiError ? e.message : "Could not start card payment.",
@@ -148,7 +162,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
   const confirmationHref =
     lookupToken != null
       ? `/order-confirmation?id=${encodeURIComponent(orderId)}&token=${encodeURIComponent(lookupToken)}`
-      : `/order-confirmation?id=${encodeURIComponent(orderId)}`;
+      : `/account/orders/${encodeURIComponent(orderId)}`;
 
   return (
     <main className="mx-auto w-full max-w-2xl flex-1 px-6 py-12">
@@ -168,8 +182,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
       {phase === "ready" ? (
         <div className="mt-6 space-y-4">
           <p className="text-sm text-neutral-600">
-            You will be redirected to CMI&apos;s secure page to complete 3-D
-            Secure. Your items stay reserved for 30 minutes.
+            Continue to a secure hosted payment page to enter your card details.
           </p>
           <button
             type="button"
@@ -190,7 +203,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
 
       {phase === "redirecting" ? (
         <p role="status" className="mt-6 text-sm">
-          Redirecting to CMI…
+          Opening secure Checkout…
         </p>
       ) : null}
 
@@ -227,18 +240,35 @@ export default function PaymentView({ orderId }: { orderId: string }) {
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
             {message ?? "Payment failed."}
           </p>
-          <button
-            type="button"
-            onClick={handlePayNow}
-            className="w-full rounded-lg bg-neutral-900 px-6 py-4 text-sm font-medium text-white hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
-          >
-            Retry card payment
-          </button>
+          {canRetry ? (
+            <button
+              type="button"
+              onClick={handlePayNow}
+              className="w-full rounded-lg bg-neutral-900 px-6 py-4 text-sm font-medium text-white hover:bg-neutral-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
+            >
+              Retry card payment
+            </button>
+          ) : (
+            <Link href="/contact" className="block text-center text-sm font-medium text-neutral-900 underline underline-offset-4">
+              Contact the store
+            </Link>
+          )}
           <Link
             href={confirmationHref}
             className="block text-center text-sm text-neutral-600 underline underline-offset-4 hover:text-neutral-900"
           >
             View order
+          </Link>
+        </div>
+      ) : null}
+
+      {phase === "review" ? (
+        <div className="mt-6 space-y-4">
+          <p role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            {message}
+          </p>
+          <Link href="/contact" className="inline-block text-sm font-medium text-neutral-900 underline underline-offset-4">
+            Contact the store
           </Link>
         </div>
       ) : null}
@@ -249,7 +279,7 @@ export default function PaymentView({ orderId }: { orderId: string }) {
         </p>
       ) : null}
 
-      {phase !== "loading" && phase !== "paid" && message && phase !== "failed" && phase !== "error" ? (
+      {phase !== "loading" && phase !== "paid" && message && phase !== "failed" && phase !== "review" && phase !== "error" ? (
         <p className="mt-4 text-xs text-neutral-500">{message}</p>
       ) : null}
     </main>

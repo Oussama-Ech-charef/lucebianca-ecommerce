@@ -6,12 +6,13 @@
  * API (a paused product disappears from the storefront immediately).
  */
 
-import { api, fetchCsrfToken } from "@/lib/api";
+import { api, fetchCsrfToken, type RequestOptions } from "@/lib/api";
 import type {
   CartValidationResponse,
   CategoriesResponse,
   CouponPreview,
   OrderDetail,
+  OrderPlacementPayload,
   Paginated,
   ProductDetail,
   ShopProduct,
@@ -62,7 +63,7 @@ export function formatPrice(value: string | number): string {
 /** GET /api/products — paginated, filtered, only is_active = 1. */
 export function fetchProducts(filters: ProductFilters) {
   return api<Paginated<ShopProduct>>(
-    `/api/products${buildProductQuery(filters)}`,
+    `/api/products${buildProductQuery(filters)}`, { cache: "no-store" },
   );
 }
 
@@ -88,12 +89,12 @@ export function fetchCategories() {
 
 /** GET /api/products/new-arrivals — newest active products for homepage. */
 export function fetchNewArrivals(limit = 8) {
-  return api<{ data: ShopProduct[] }>(`/api/products/new-arrivals?limit=${limit}`);
+  return api<{ data: ShopProduct[] }>(`/api/products/new-arrivals?limit=${limit}`, { cache: "no-store" });
 }
 
 /** GET /api/products/special-offers — active products with valid sale_price. */
 export function fetchSpecialOffers(limit = 8) {
-  return api<{ data: ShopProduct[] }>(`/api/products/special-offers?limit=${limit}`);
+  return api<{ data: ShopProduct[] }>(`/api/products/special-offers?limit=${limit}`, { cache: "no-store" });
 }
 
 /**
@@ -105,9 +106,18 @@ export function fetchSpecialOffers(limit = 8) {
  */
 export function fetchOrder(id: number | string, lookupToken?: string, authToken?: string) {
   const qs = lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : "";
-  return api<{ data: OrderDetail }>(`/api/orders/${encodeURIComponent(String(id))}${qs}`, {
+  return customerAwareApi<{ data: OrderDetail }>(`/api/orders/${encodeURIComponent(String(id))}${qs}`, {
     ...(authToken ? { token: authToken } : {}),
   });
+}
+
+/** Keep catalog/guest Server Component fetches independent of client session modules. */
+async function customerAwareApi<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  if (typeof window !== "undefined" && options.token) {
+    const { customerRequest } = await import("./customer-request");
+    return customerRequest<T>(path, options);
+  }
+  return api<T>(path, options);
 }
 
 /**
@@ -116,12 +126,13 @@ export function fetchOrder(id: number | string, lookupToken?: string, authToken?
  */
 export async function validateCart(
   items: { variant_id: number; quantity: number; unit_price?: number }[],
+  couponCode?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
   return api<CartValidationResponse>("/api/cart", {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken },
-    body: { items },
+    body: { items, ...(couponCode ? { coupon_code: couponCode } : {}) },
   });
 }
 
@@ -158,23 +169,14 @@ export async function previewCoupon(
  * is authoritative server-side (subtotal + shipping from settings).
  */
 export async function placeOrder(
-  payload: {
-    customer_name: string;
-    phone: string;
-    email: string;
-    shipping_address: string;
-    city: string;
-    postal_code: string;
-    payment_method: "cod" | "whatsapp" | "card";
-    items: { variant_id: number; quantity: number }[];
-    coupon_code?: string;
-  },
+  payload: OrderPlacementPayload,
+  idempotencyKey: string,
   token?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
-  return api<{ data: OrderDetail }>("/api/orders", {
+  return customerAwareApi<{ data: OrderDetail }>("/api/orders", {
     method: "POST",
-    headers: { "X-CSRF-Token": csrfToken },
+    headers: { "X-CSRF-Token": csrfToken, "Idempotency-Key": idempotencyKey },
     body: payload,
     token,
   });
@@ -190,7 +192,7 @@ export async function cancelOrder(
   authToken?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
-  return api<{ data: OrderDetail }>(
+  return customerAwareApi<{ data: OrderDetail }>(
     `/api/orders/${encodeURIComponent(String(id))}/cancel`,
     {
       method: "POST",
@@ -202,6 +204,7 @@ export async function cancelOrder(
 }
 
 export type PaymentConfig = {
+  provider?: "stripe" | "cmi";
   card_enabled: boolean;
   card_configured: boolean;
   card_available: boolean;
@@ -214,15 +217,45 @@ export function fetchPaymentConfig() {
   });
 }
 
-export type PaymentInitiation = {
-  gateway_url: string;
-  form_fields: Record<string, string>;
-};
+export type PaymentInitiation =
+  | { provider: "stripe"; redirect_url: string; session_id: string }
+  | { provider?: "cmi"; gateway_url: string; form_fields: Record<string, string> };
+
+/** Validate hosted Checkout and closed-session return URLs before navigating. */
+export function paymentRedirectUrl(value: string, orderId: number, origin: string): string {
+  const url = new URL(value, origin);
+  const isStripeCheckout = url.protocol === "https:" && url.hostname === "checkout.stripe.com" && url.port === "";
+  const isOrderReturn = url.origin === origin && url.pathname === `/payment/${orderId}`;
+  if (url.username !== "" || url.password !== "" || (!isStripeCheckout && !isOrderReturn)) {
+    throw new Error("The payment link is invalid. Please retry from your payment page.");
+  }
+  return url.href;
+}
+
+/** Stripe uses hosted Checkout; existing CMI attempts retain their signed form POST. */
+export function redirectToCardPayment(initiation: PaymentInitiation, orderId: number): void {
+  if (initiation.provider === "stripe") {
+    window.location.assign(paymentRedirectUrl(initiation.redirect_url, orderId, window.location.origin));
+    return;
+  }
+  const form = document.createElement("form");
+  form.method = "POST";
+  form.action = initiation.gateway_url;
+  form.style.display = "none";
+  for (const [key, value] of Object.entries(initiation.form_fields)) {
+    const input = document.createElement("input");
+    input.type = "hidden";
+    input.name = key;
+    input.value = String(value);
+    form.appendChild(input);
+  }
+  document.body.appendChild(form);
+  form.submit();
+}
 
 /**
- * POST /api/payments/initiate — returns the CMI gateway URL + signed form
- * fields. The caller must auto-submit them as a real HTML form POST (never
- * fetch/XHR — the customer completes 3-D Secure on CMI's hosted page).
+ * POST /api/payments/initiate — starts hosted Stripe Checkout or resumes an
+ * existing legacy payment. redirectToCardPayment selects the correct transport.
  */
 export async function initiateCardPayment(
   orderId: number,
@@ -231,7 +264,7 @@ export async function initiateCardPayment(
   email?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
-  return api<{ data: PaymentInitiation }>("/api/payments/initiate", {
+  return customerAwareApi<{ data: PaymentInitiation }>("/api/payments/initiate", {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken },
     body: {
@@ -251,16 +284,19 @@ export type PaymentStatusResponse = {
   subtotal_amount: string;
   shipping_cost: string;
   status: string;
+  inventory_reserved: boolean;
+  can_retry: boolean;
+  reconciliation_required: boolean;
 };
 
-/** GET /api/payments/status/{orderId} — poll after CMI redirect/callback. */
+/** GET /api/payments/status/{orderId} — authoritative provider-confirmed state. */
 export function fetchPaymentStatus(
   orderId: number | string,
   lookupToken?: string,
   authToken?: string,
 ) {
   const qs = lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : "";
-  return api<{ data: PaymentStatusResponse }>(
+  return customerAwareApi<{ data: PaymentStatusResponse }>(
     `/api/payments/status/${encodeURIComponent(String(orderId))}${qs}`,
     { ...(authToken ? { token: authToken } : {}), cache: "no-store" },
   );
@@ -283,7 +319,7 @@ export async function submitContactMessage(
   token?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
-  return api<{ data: { id: number } }>("/api/contact", {
+  return customerAwareApi<{ data: { id: number } }>("/api/contact", {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken },
     body: payload,

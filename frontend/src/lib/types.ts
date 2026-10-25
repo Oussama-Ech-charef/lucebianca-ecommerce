@@ -155,6 +155,7 @@ export type CustomerUser = {
   email: string;
   phone: string | null;
   email_verified: boolean;
+  google_linked?: boolean;
   created_at: string;
 };
 
@@ -286,5 +287,29 @@ export type CartValidationResponse = {
   data: {
     lines: CartValidationLine[];
     valid: boolean;
+    quote?: CheckoutQuote;
   };
+};
+
+/** The exact server quote reviewed by the customer before order placement. */
+export type CheckoutQuote = {
+  items: { variant_id: number; quantity: number; unit_price: string }[];
+  subtotal_amount: string;
+  discount_amount: string;
+  shipping_cost: string;
+  total_amount: string;
+  coupon_code: string | null;
+};
+
+export type OrderPlacementPayload = {
+  customer_name: string;
+  phone: string;
+  email: string;
+  shipping_address: string;
+  city: string;
+  postal_code: string;
+  payment_method: "cod" | "whatsapp" | "card";
+  items: { variant_id: number; quantity: number }[];
+  coupon_code?: string;
+  expected_quote: CheckoutQuote;
 };

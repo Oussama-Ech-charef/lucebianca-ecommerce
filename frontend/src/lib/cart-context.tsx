@@ -9,6 +9,8 @@ import {
   type ReactNode,
 } from "react";
 
+import type { CartValidationLine } from "@/lib/types";
+
 /**
  * Client-side cart state (phase 7).
  *
@@ -27,6 +29,8 @@ import {
  */
 
 export type CartItem = {
+  /** Distinguishes a newly added line from a removed earlier purchase intent. */
+  line_id?: string;
   variant_id: number;
   product_id: number;
   product_slug: string;
@@ -42,17 +46,25 @@ export type CartItem = {
   quantity: number;
 };
 
-export type CartInput = Omit<CartItem, "quantity">;
+export type CartInput = Omit<CartItem, "quantity" | "line_id">;
+
+export type CartSnapshot = CartItem[];
+
+type StoredCart = { items: CartItem[]; completed_order_ids: number[] };
 
 type CartContextValue = {
   items: CartItem[];
   totalItems: number;
   totalPrice: number;
+  hydrated: boolean;
   addItem: (item: CartInput, quantity?: number) => void;
   removeItem: (variantId: number) => void;
   /** Clamped to 1..stock_quantity. */
   updateQuantity: (variantId: number, quantity: number) => void;
   clear: () => void;
+  captureSnapshot: () => CartSnapshot;
+  reconcileCart: (lines: CartValidationLine[]) => void;
+  completePurchase: (orderId: number, snapshot: CartSnapshot) => Promise<void>;
 };
 
 const STORAGE_KEY = "lucebianca:cart:v1";
@@ -75,20 +87,30 @@ function isCartItem(value: unknown): value is CartItem {
   );
 }
 
-function readStorage(): CartItem[] {
+function readStorage(): StoredCart | null {
   if (typeof window === "undefined") {
-    return [];
+    return null;
   }
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      return [];
+      return { items: [], completed_order_ids: [] };
     }
     const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? parsed.filter(isCartItem) : [];
+    const stored = parsed && typeof parsed === "object" ? parsed as Partial<StoredCart> : null;
+    const entries = Array.isArray(parsed) ? parsed : stored?.items;
+    return {
+      items: Array.isArray(entries) ? entries.filter(isCartItem).map((item) => ({
+        ...item,
+        line_id: item.line_id ?? `legacy:${item.variant_id}`,
+      })) : [],
+      completed_order_ids: Array.isArray(stored?.completed_order_ids)
+        ? stored.completed_order_ids.filter((id) => Number.isSafeInteger(id) && id > 0)
+        : [],
+    };
   } catch {
     // Corrupt storage — start with an empty cart.
-    return [];
+    return null;
   }
 }
 
@@ -98,10 +120,21 @@ const EMPTY_ITEMS: CartItem[] = [];
 // (useSyncExternalStore re-renders on reference change). Hydrated once from
 // localStorage on the first client snapshot; survives client-side navigation.
 let cachedItems: CartItem[] | null = null;
+let completedOrderIds = new Set<number>();
+
+function latestSnapshot(): CartItem[] {
+  const stored = readStorage();
+  if (stored !== null) {
+    cachedItems = stored.items;
+    completedOrderIds = new Set(stored.completed_order_ids);
+  }
+  return cachedItems ?? EMPTY_ITEMS;
+}
 
 function getSnapshot(): CartItem[] {
   if (cachedItems === null) {
-    cachedItems = readStorage();
+    latestSnapshot();
+    cachedItems ??= EMPTY_ITEMS;
   }
   return cachedItems;
 }
@@ -122,7 +155,11 @@ function subscribe(listener: () => void): () => void {
 function commit(next: CartItem[]) {
   cachedItems = next;
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    // Purchased-order markers and the remaining cart are persisted together.
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      items: next,
+      completed_order_ids: Array.from(completedOrderIds),
+    }));
   } catch {
     // Storage blocked/full — the cart still works for this session.
   }
@@ -133,9 +170,10 @@ function commit(next: CartItem[]) {
 
 export function CartProvider({ children }: { children: ReactNode }) {
   const items = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
 
   const addItem = useCallback((item: CartInput, quantity = 1) => {
-    const current = getSnapshot();
+    const current = latestSnapshot();
     const existing = current.find((entry) => entry.variant_id === item.variant_id);
     if (existing) {
       commit(
@@ -143,9 +181,11 @@ export function CartProvider({ children }: { children: ReactNode }) {
           entry.variant_id === item.variant_id
             ? {
                 ...entry,
+                unit_price: item.unit_price,
+                stock_quantity: item.stock_quantity,
                 quantity: Math.max(
                   1,
-                  Math.min(entry.quantity + quantity, entry.stock_quantity),
+                  Math.min(entry.quantity + quantity, item.stock_quantity),
                 ),
               }
             : entry,
@@ -156,6 +196,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
         ...current,
         {
           ...item,
+          line_id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}:${Math.random()}`,
           quantity: Math.max(1, Math.min(quantity, item.stock_quantity)),
         },
       ]);
@@ -163,12 +204,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const removeItem = useCallback((variantId: number) => {
-    commit(getSnapshot().filter((entry) => entry.variant_id !== variantId));
+    commit(latestSnapshot().filter((entry) => entry.variant_id !== variantId));
   }, []);
 
   const updateQuantity = useCallback((variantId: number, quantity: number) => {
     commit(
-      getSnapshot().map((entry) =>
+      latestSnapshot().map((entry) =>
         entry.variant_id === variantId
           ? {
               ...entry,
@@ -180,7 +221,54 @@ export function CartProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clear = useCallback(() => {
+    latestSnapshot();
     commit([]);
+  }, []);
+
+  const captureSnapshot = useCallback((): CartSnapshot => {
+    const previous = getSnapshot();
+    const latest = latestSnapshot();
+    if (JSON.stringify(previous) !== JSON.stringify(latest)) {
+      for (const listener of listeners) listener();
+    }
+    return latest.map((item) => ({ ...item }));
+  }, []);
+
+  const reconcileCart = useCallback((lines: CartValidationLine[]) => {
+    const current = latestSnapshot();
+    let changed = false;
+    const next = current.map((item) => {
+      const line = lines.find((entry) => entry.variant_id === item.variant_id);
+      if (!line) return item;
+      const price = line.unit_price === undefined ? item.unit_price : Number(line.unit_price);
+      const stock = line.stock_quantity ?? item.stock_quantity;
+      if (!Number.isFinite(price) || price < 0 || !Number.isSafeInteger(stock) || stock < 0
+        || (price === item.unit_price && stock === item.stock_quantity)) return item;
+      changed = true;
+      return { ...item, unit_price: price, stock_quantity: stock };
+    });
+    if (changed) commit(next);
+  }, []);
+
+  const completePurchase = useCallback(async (orderId: number, snapshot: CartSnapshot) => {
+    const consume = () => {
+      const current = latestSnapshot();
+      if (completedOrderIds.has(orderId)) return;
+      const next = current.flatMap((item) => {
+        const purchased = snapshot.find((entry) => entry.variant_id === item.variant_id
+          && (entry.line_id ?? `legacy:${entry.variant_id}`) === item.line_id);
+        if (!purchased) return [item];
+        const quantity = item.quantity - purchased.quantity;
+        return quantity > 0 ? [{ ...item, quantity }] : [];
+      });
+      completedOrderIds.add(orderId);
+      commit(next);
+    };
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      await navigator.locks.request("lucebianca:cart:purchase", consume);
+    } else {
+      consume();
+    }
   }, []);
 
   const value = useMemo<CartContextValue>(() => {
@@ -193,12 +281,16 @@ export function CartProvider({ children }: { children: ReactNode }) {
       items,
       totalItems,
       totalPrice,
+      hydrated,
       addItem,
       removeItem,
       updateQuantity,
       clear,
+      captureSnapshot,
+      reconcileCart,
+      completePurchase,
     };
-  }, [items, addItem, removeItem, updateQuantity, clear]);
+  }, [items, hydrated, addItem, removeItem, updateQuantity, clear, captureSnapshot, reconcileCart, completePurchase]);
 
   return <CartContext.Provider value={value}>{children}</CartContext.Provider>;
 }

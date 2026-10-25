@@ -5,10 +5,9 @@ import { cache } from "react";
 import { ApiError } from "@/lib/api";
 import { fetchOrder, formatPrice } from "@/lib/storefront";
 import type { OrderDetail } from "@/lib/types";
-import ClearCart from "./clear-cart";
 import GuestRegistrationPrompt from "./guest-registration-prompt";
 
-type PageProps = { searchParams: Promise<{ id?: string | string[]; token?: string | string[] }> };
+type PageProps = { searchParams: Promise<{ id?: string | string[]; token?: string | string[]; whatsapp?: string | string[] }> };
 
 // Shared by generateMetadata and the page so the API is hit once per request.
 // Guest orders require the single-purpose lookup token; owned orders allow
@@ -35,7 +34,7 @@ function PaymentStatus({ method, status }: { method: string; status: string }) {
       : method === "whatsapp"
         ? "Order via WhatsApp"
         : method === "card"
-          ? "Card (CMI/Payzone)"
+          ? "Secure card payment"
           : method;
   // Business rule: every method starts pending; paid only after card callback
   // success or explicit admin confirmation (COD/WhatsApp included).
@@ -87,9 +86,10 @@ export async function generateMetadata({ searchParams }: PageProps): Promise<Met
 }
 
 export default async function ConfirmationPage({ searchParams }: PageProps) {
-  const { id, token } = await searchParams;
+  const { id, token, whatsapp } = await searchParams;
   const value = Array.isArray(id) ? id[0] : id;
   const tokenValue = Array.isArray(token) ? token[0] : token;
+  const whatsappUnavailable = (Array.isArray(whatsapp) ? whatsapp[0] : whatsapp) === "unavailable";
 
   if (!value) {
     return <NotFoundState />;
@@ -105,8 +105,6 @@ export default async function ConfirmationPage({ searchParams }: PageProps) {
 
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-12">
-      <ClearCart />
-
       <p className="text-xs uppercase tracking-[0.3em] text-neutral-500">
         Order confirmed
       </p>
@@ -194,7 +192,9 @@ export default async function ConfirmationPage({ searchParams }: PageProps) {
         </p>
         <p className="mt-4 text-xs text-neutral-500">
           {order.payment_method === "whatsapp"
-            ? "We've opened a WhatsApp chat with your order details — the store will confirm payment and delivery there."
+            ? whatsappUnavailable
+              ? "Your order is saved. WhatsApp is currently unavailable; the store will contact you using the details above."
+              : "Your order is saved. Contact the store on WhatsApp to confirm payment and delivery."
             : order.payment_method === "card"
               ? order.payment_status === "paid"
                 ? "Your card payment was confirmed. We'll email you when your order ships."
