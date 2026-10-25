@@ -345,6 +345,8 @@ final class ErrorLogger
             '/\b(?:cmi[_-]?(?:client|store|hash|key))\s*[:=]\s*\S+/i',
             '/\b(?:refresh[_-]?token|access[_-]?token|csrf[_-]?token)\s*[:=]\s*\S+/i',
             '/\b(?:reset[_-]?token|unsubscribe[_-]?token)\s*[:=]\s*\S+/i',
+            '/\b(?:idempotency[_-]?key|stripe[_-]?(?:secret[_-]?key|webhook[_-]?secret))\s*[:=]\s*\S+/i',
+            '/\b(?:sk_(?:test|live)_[A-Za-z0-9]+|whsec_[A-Za-z0-9]+)\b/',
             '/\b(?:dsn|database[_-]?(?:url|host|pass|name|user))\s*[:=]\s*\S+/i',
         ];
 
@@ -429,6 +431,8 @@ final class ErrorLogger
             '/^cloudinary[_-]?api[_-]?secret$/i',
             '/^card[_-]?(?:number|cvv|expiry|pan)$/i',
             '/^payment[_-]?(?:data|info|details)$/i',
+            '/^idempotency[_-]?key$/i',
+            '/^stripe[_-]?(?:secret[_-]?key|webhook[_-]?secret)$/i',
         ];
 
         foreach ($sensitivePatterns as $pattern) {

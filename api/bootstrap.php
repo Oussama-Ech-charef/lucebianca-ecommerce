@@ -84,7 +84,7 @@ set_exception_handler(static function (Throwable $e): void {
     }
 
     // All other throwables are unexpected server errors → 500.
-    $debug = Env::get('APP_DEBUG', false);
+    $debug = Env::debugEnabled();
 
     // Structured server-side log of every uncaught throwable — one JSON line
     // in api/storage/logs/app-error.log (gitignored). Inputs are never
@@ -111,6 +111,11 @@ set_exception_handler(static function (Throwable $e): void {
 });
 
 set_error_handler(static function (int $severity, string $message, string $file, int $line): bool {
+    // Respect PHP's @ operator. A few deliberately best-effort cleanup and
+    // transport probes suppress their expected filesystem/network warnings.
+    if ((error_reporting() & $severity) === 0) {
+        return false;
+    }
     throw new ErrorException($message, 0, $severity, $file, $line);
 });
 
@@ -125,7 +130,7 @@ if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
     header('Access-Control-Allow-Credentials: true');
 }
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Order-Token');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Order-Token, Idempotency-Key');
 header('Access-Control-Max-Age: 86400');
 
 // Handle CORS preflight before any routing.

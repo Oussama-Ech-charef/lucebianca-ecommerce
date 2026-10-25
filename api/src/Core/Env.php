@@ -41,7 +41,27 @@ final class Env
      */
     public static function get(string $key, mixed $default = null): mixed
     {
+        // Process configuration wins over the local development file. This
+        // makes container, service-manager and CI secrets usable without
+        // copying them into an on-disk .env file.
+        $processValue = getenv($key);
+        if ($processValue !== false) {
+            return $processValue;
+        }
+
         return self::$values[$key] ?? $default;
+    }
+
+    /** Parse textual flags explicitly; unknown values use the safe default. */
+    public static function getBool(string $key, bool $default = false): bool
+    {
+        return filter_var(self::get($key, $default), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? $default;
+    }
+
+    /** Production responses never include internal exception diagnostics. */
+    public static function debugEnabled(): bool
+    {
+        return !self::isProduction() && self::getBool('APP_DEBUG');
     }
 
     /** True when the stored APP_ENV is "production". */

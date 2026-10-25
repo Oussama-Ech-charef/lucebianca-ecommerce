@@ -93,6 +93,25 @@ if ($dryRun) {
     exit(0);
 }
 
+// DDL autocommits in MySQL, so two runners must never interleave migration
+// statements. The advisory lock is scoped to this database connection and is
+// also released automatically if the process dies.
+$lockName = 'lucebianca:migrations:' . (string) $pdo->query('SELECT DATABASE()')->fetchColumn();
+$lockStatement = $pdo->prepare('SELECT GET_LOCK(:lock_name, 0)');
+$lockStatement->execute([':lock_name' => $lockName]);
+if ((int) $lockStatement->fetchColumn() !== 1) {
+    fwrite(STDERR, "Another migration process is already running; nothing was changed.\n");
+    exit(1);
+}
+register_shutdown_function(static function () use ($pdo, $lockName): void {
+    try {
+        $release = $pdo->prepare('SELECT RELEASE_LOCK(:lock_name)');
+        $release->execute([':lock_name' => $lockName]);
+    } catch (Throwable) {
+        // Connection teardown releases an advisory lock as a fallback.
+    }
+});
+
 if ($baseline) {
     $recorded = $runner->baseline($baselinePrefix);
     if ($recorded === []) {

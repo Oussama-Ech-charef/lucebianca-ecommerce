@@ -58,6 +58,7 @@ $registerRateLimit = new RateLimitMiddleware('register', 5, 300);
 $contactRateLimit = new RateLimitMiddleware('contact', 3, 600);
 $adminLoginRateLimit = new RateLimitMiddleware('admin_login', 5, 300);
 $passwordResetRateLimit = new RateLimitMiddleware('password_reset', 5, 900);
+$verificationResendRateLimit = new RateLimitMiddleware('verification_resend', 5, 900);
 // Coupon previews are CSRF-protected but still code-guessable by a scripted
 // client. 20 attempts per 5 minutes leaves room for normal apply/remove
 // retries while bounding code probing and per-request cart/stock work.
@@ -108,6 +109,7 @@ $router->post('/api/orders/{id}/cancel', [OrderController::class, 'cancel'], [$c
 $router->get('/api/payments/config', [PaymentController::class, 'config']);
 $router->post('/api/payments/initiate', [PaymentController::class, 'initiate'], [$csrfProtection]);
 $router->post('/api/payments/callback', [PaymentController::class, 'callback']); // CMI callback, no CSRF
+$router->post('/api/payments/webhook', [\App\Controllers\StripeWebhookController::class, 'handle']); // verified Stripe signature
 $router->get('/api/payments/status/{orderId}', [PaymentController::class, 'status']);
 
 // --- Auth (rate-limited login/register to prevent brute-force) ---
@@ -117,7 +119,7 @@ $router->post('/api/auth/refresh', [AuthController::class, 'refresh']);
 $router->post('/api/auth/logout', [AuthController::class, 'logout']);
 $router->post('/api/auth/google', [AuthController::class, 'google']);
 $router->get('/api/auth/verify-email', [AuthController::class, 'verifyEmail']);
-$router->post('/api/auth/resend-verification', [AuthController::class, 'resendVerification']);
+$router->post('/api/auth/resend-verification', [AuthController::class, 'resendVerification'], [$verificationResendRateLimit]);
 $router->post('/api/auth/forgot-password', [AuthController::class, 'forgotPassword'], [$passwordResetRateLimit]);
 $router->post('/api/auth/reset-password', [AuthController::class, 'resetPassword'], [$passwordResetRateLimit]);
 
@@ -144,6 +146,7 @@ $router->get('/api/admin/auth/me', [AdminAuthController::class, 'me'], $adminMid
 
 // Admin CRUD operations (JWT auth + CSRF protection on state-changing)
 $adminCsrf = array_merge($adminMiddleware, [$csrfProtection]);
+$router->post('/api/admin/auth/logout', [AdminAuthController::class, 'logout'], $adminCsrf);
 
 $router->get('/api/admin/products', [ProductsController::class, 'index'], $adminMiddleware);
 $router->get('/api/admin/products/{id}', [ProductsController::class, 'show'], $adminMiddleware);
