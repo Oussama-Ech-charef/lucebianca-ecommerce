@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api";
+import GoogleSignInButton from "@/components/google-signin-button";
 import {
   clearCustomerSession,
   fetchCustomerAccount,
@@ -44,6 +45,8 @@ export default function AccountView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [ordersPage, setOrdersPage] = useState(1);
+  const [ordersLoading, setOrdersLoading] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState<boolean>(() => {
     // Restore the per-session dismissal so a refresh doesn't reset it.
     // sessionStorage is client-only; the server render always shows the banner.
@@ -67,7 +70,7 @@ export default function AccountView() {
     if (getCustomerSession() === null) {
       router.replace("/login");
     }
-  }, [router]);
+  }, [router, session]);
 
   const token = session?.token ?? null;
 
@@ -77,7 +80,7 @@ export default function AccountView() {
     }
     let cancelled = false;
 
-    Promise.all([fetchCustomerAccount(token), fetchCustomerOrders(token)])
+    Promise.all([fetchCustomerAccount(token), fetchCustomerOrders(token, ordersPage)])
       .then(([account, orderList]) => {
         if (cancelled) {
           return;
@@ -86,6 +89,7 @@ export default function AccountView() {
         setOrders(orderList);
         setError(null);
         setLoading(false);
+        setOrdersLoading(false);
       })
       .catch((err) => {
         if (cancelled) {
@@ -102,12 +106,13 @@ export default function AccountView() {
             : "Could not load your account. Try again.",
         );
         setLoading(false);
+        setOrdersLoading(false);
       });
 
     return () => {
       cancelled = true;
     };
-  }, [token, router]);
+  }, [token, ordersPage, router]);
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -151,7 +156,7 @@ export default function AccountView() {
     }
   }
 
-  if (loading) {
+  if (loading || !session || (error === null && profile?.id !== session.user.id)) {
     return (
       <main className="mx-auto w-full max-w-6xl flex-1 px-6 py-16">
         <p className="text-sm text-neutral-500">Loading your account…</p>
@@ -266,6 +271,18 @@ export default function AccountView() {
         </dl>
       </section>
 
+      <section className="mt-8 rounded-lg border border-neutral-200 p-6" aria-label="Google account linking">
+        <h2 className="font-serif text-xl">Google account</h2>
+        {profile.google_linked ? (
+          <p className="mt-3 text-sm text-neutral-600">Your Google account is linked.</p>
+        ) : (
+          <div className="mt-3 max-w-sm space-y-3">
+            <p className="text-sm text-neutral-600">Link Google while signed in to add it as a sign-in option for this account.</p>
+            <GoogleSignInButton mode="link" />
+          </div>
+        )}
+      </section>
+
       <section aria-label="Order history" className="mt-10">
         <h2 className="font-serif text-xl">Order history</h2>
         {orders !== null && orders.data.length === 0 ? (
@@ -312,7 +329,7 @@ export default function AccountView() {
                   </span>
                 </div>
                 <Link
-                  href={`/order-confirmation?id=${order.id}`}
+                  href={`/account/orders/${order.id}`}
                   className="mt-3 inline-block text-sm font-medium text-neutral-900 underline underline-offset-4"
                 >
                   View details
@@ -321,6 +338,17 @@ export default function AccountView() {
             ))}
           </ul>
         )}
+        {orders && orders.meta.pages > 1 ? (
+          <nav aria-label="Order history pages" className="mt-6 flex items-center gap-4 text-sm">
+            <button type="button" disabled={ordersLoading || orders.meta.page <= 1}
+              onClick={() => { setOrdersLoading(true); setOrdersPage(orders.meta.page - 1); }}
+              className="rounded-md border border-neutral-300 px-3 py-2 disabled:opacity-40">Previous</button>
+            <span aria-live="polite">Page {orders.meta.page} of {orders.meta.pages}</span>
+            <button type="button" disabled={ordersLoading || orders.meta.page >= orders.meta.pages}
+              onClick={() => { setOrdersLoading(true); setOrdersPage(orders.meta.page + 1); }}
+              className="rounded-md border border-neutral-300 px-3 py-2 disabled:opacity-40">Next</button>
+          </nav>
+        ) : null}
       </section>
     </main>
   );

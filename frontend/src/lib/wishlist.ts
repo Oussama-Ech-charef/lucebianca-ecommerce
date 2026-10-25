@@ -5,7 +5,8 @@
  * fetches a fresh token via GET /api/csrf-token and sends it back in the
  * `X-CSRF-Token` header (the header CsrfProtection reads from requests).
  */
-import { api, fetchCsrfToken } from "@/lib/api";
+import { fetchCsrfToken } from "@/lib/api";
+import { customerRequest as api } from "@/lib/customer-request";
 import type { WishlistItem, WishlistMutation } from "@/lib/types";
 
 /** GET /api/wishlist — the customer's saved products, newest first. */

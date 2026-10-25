@@ -10,7 +10,7 @@ import { API_URL as CONFIGURED_API_URL } from "./config";
 
 const API_BASE_URL = CONFIGURED_API_URL;
 
-type RequestOptions = {
+export type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   token?: string;
@@ -25,6 +25,7 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public payload: Record<string, unknown> = {},
   ) {
     super(message);
     this.name = "ApiError";
@@ -58,7 +59,11 @@ export async function api<T>(
       data && typeof data === "object" && "error" in data
         ? String((data as { error: unknown }).error)
         : `Request failed (${response.status})`;
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message,
+      data && typeof data === "object" && !Array.isArray(data)
+        ? data as Record<string, unknown>
+        : {},
+    );
   }
 
   return data as T;

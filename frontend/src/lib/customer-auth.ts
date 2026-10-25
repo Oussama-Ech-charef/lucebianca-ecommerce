@@ -1,8 +1,8 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
-
 import { api } from "@/lib/api";
+import { customerRequest, withCustomerSessionLock } from "./customer-request";
+import { clearCustomerSession as clearSession } from "./customer-session";
 import type {
   CustomerAuthPayload,
   CustomerOrder,
@@ -22,7 +22,7 @@ import type {
  * Access calls use the short-lived JWT; account data is fetched fresh.
  */
 
-const SESSION_KEY = "lucebianca:customer:session:v1";
+export { getCustomerSession, saveCustomerSession, clearCustomerSession, useCustomerSession } from "./customer-session";
 
 /** POST /api/auth/register — creates a customer account. */
 export function registerCustomer(
@@ -59,11 +59,19 @@ export function googleLogin(idToken: string) {
 
 /** POST /api/auth/logout — revokes the refresh token (idempotent, cookie-preferred). */
 export function logoutCustomer(refreshToken?: string) {
-  return api<void>("/api/auth/logout", {
-    method: "POST",
-    // Omit the body when no legacy token exists — the server falls back to
-    // the HttpOnly cookie. Sending an empty body would 422.
-    ...(refreshToken ? { body: { refresh_token: refreshToken } } : {}),
+  return withCustomerSessionLock(async () => {
+    await api<void>("/api/auth/logout", {
+      method: "POST",
+      ...(refreshToken ? { body: { refresh_token: refreshToken } } : {}),
+    });
+    clearSession();
+  });
+}
+
+/** Existing email ownership must be authenticated before Google can be linked. */
+export async function linkCustomerGoogle(idToken: string) {
+  return customerRequest<CustomerAuthPayload>("/api/auth/google", {
+    method: "POST", body: { id_token: idToken },
   });
 }
 
@@ -77,7 +85,7 @@ export function refreshCustomerSession(refreshToken?: string) {
 
 /** GET /api/account — the authenticated customer's profile. */
 export function fetchCustomerAccount(token: string) {
-  return api<{ data: CustomerUser }>("/api/account", { token });
+  return customerRequest<{ data: CustomerUser }>("/api/account", { token });
 }
 
 /**
@@ -124,111 +132,8 @@ export function resetCustomerPassword(token: string, password: string) {
 
 /** GET /api/account/orders — the customer's own orders, paginated. */
 export function fetchCustomerOrders(token: string, page = 1, perPage = 12) {
-  return api<Paginated<CustomerOrder>>(
+  return customerRequest<Paginated<CustomerOrder>>(
     `/api/account/orders?page=${page}&per_page=${perPage}`,
     { token },
-  );
-}
-
-// --- Session store (useSyncExternalStore, mirrors cart-context.tsx) ---
-
-type SessionSnapshot = CustomerAuthPayload | null;
-
-function readSession(): SessionSnapshot {
-  if (typeof window === "undefined") {
-    return null;
-  }
-  try {
-    const raw = window.localStorage.getItem(SESSION_KEY);
-    if (!raw) {
-      return null;
-    }
-    const parsed = JSON.parse(raw) as unknown;
-    if (
-      typeof parsed !== "object" ||
-      parsed === null ||
-      typeof (parsed as { token?: unknown }).token !== "string"
-    ) {
-      return null;
-    }
-    return parsed as CustomerAuthPayload;
-  } catch {
-    // Corrupt storage — treat as logged out.
-    return null;
-  }
-}
-
-// Module-level cache; undefined = not yet hydrated. Hydrated once on the
-// first client snapshot, survives client-side navigation (like the cart).
-let cachedSession: SessionSnapshot | undefined;
-
-function getSnapshot(): SessionSnapshot {
-  if (cachedSession === undefined) {
-    cachedSession = readSession();
-  }
-  return cachedSession;
-}
-
-function getServerSnapshot(): SessionSnapshot {
-  return null;
-}
-
-const sessionListeners = new Set<() => void>();
-
-function subscribeSession(listener: () => void): () => void {
-  sessionListeners.add(listener);
-  return () => {
-    sessionListeners.delete(listener);
-  };
-}
-
-function commitSession(next: SessionSnapshot): void {
-  cachedSession = next;
-  try {
-    if (next === null) {
-      window.localStorage.removeItem(SESSION_KEY);
-    } else {
-      window.localStorage.setItem(SESSION_KEY, JSON.stringify(next));
-    }
-  } catch {
-    // Storage blocked/full — the session still holds for this page load.
-  }
-  for (const listener of sessionListeners) {
-    listener();
-  }
-}
-
-/** Persists a fresh customer session — login/register/google.
- * Only the short-lived access JWT + profile are stored; the refresh token
- * lives in its HttpOnly cookie and is NEVER written to localStorage for new
- * sessions (mitigates XSS theft). The type keeps refresh_token optional
- * solely to read legacy sessions created before the cookie flow.
- */
-export function saveCustomerSession(payload: CustomerAuthPayload): void {
-  commitSession({
-    token: payload.token,
-    user: payload.user,
-  } as CustomerAuthPayload);
-}
-
-/** Clears the customer session — logout. */
-export function clearCustomerSession(): void {
-  commitSession(null);
-}
-
-/** Current customer session from localStorage, or null when absent/corrupt. */
-export function getCustomerSession(): SessionSnapshot {
-  return getSnapshot();
-}
-
-/**
- * Reactive customer session: re-renders the caller whenever it is saved or
- * cleared (so the header badge and /account reflect auth state immediately).
- */
-export function useCustomerSession(): SessionSnapshot {
-  return useSyncExternalStore(
-    subscribeSession,
-    getSnapshot,
-    getServerSnapshot,
   );
 }

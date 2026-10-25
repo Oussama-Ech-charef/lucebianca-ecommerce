@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 
 import { ApiError, api, fetchCsrfToken } from "@/lib/api";
 import { useCustomerSession } from "@/lib/customer-auth";
+import { customerRequest } from "@/lib/customer-request";
 
 type ReviewItem = {
   id: number;
@@ -109,7 +110,7 @@ export default function ProductReviews({ slug }: Props) {
       // CsrfMiddleware requires a fresh token from GET /api/csrf-token,
       // sent back in the X-CSRF-Token header on the POST.
       const csrfToken = await fetchCsrfToken();
-      await api<{ data: { id: number; message: string } }>(
+      await customerRequest<{ data: { id: number; message: string } }>(
         `/api/products/${encodeURIComponent(slug)}/reviews`,
         {
           method: "POST",

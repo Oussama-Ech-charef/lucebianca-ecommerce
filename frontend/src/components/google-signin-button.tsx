@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-import { googleLogin, saveCustomerSession } from "@/lib/customer-auth";
+import { googleLogin, linkCustomerGoogle, saveCustomerSession } from "@/lib/customer-auth";
 
 /**
  * "Sign in with Google" (Google Identity Services, phase 13, fixed phase 15).
@@ -101,11 +101,12 @@ function loadGoogleIdentityServices(): Promise<GoogleAccounts> {
   return gsiLoadPromise;
 }
 
-export default function GoogleSignInButton() {
+export default function GoogleSignInButton({ mode = "sign-in" }: { mode?: "sign-in" | "link" }) {
   const router = useRouter();
   const hostRef = useRef<HTMLDivElement>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [linked, setLinked] = useState(false);
   const renderedRef = useRef(false);
 
   useEffect(() => {
@@ -123,6 +124,7 @@ export default function GoogleSignInButton() {
         google.accounts.id.initialize({
           client_id: GOOGLE_CLIENT_ID,
           callback: async (response: GoogleCredentialResponse) => {
+            if (cancelled) return;
             if (!response.credential) {
               setError("Google sign-in was cancelled.");
               return;
@@ -130,9 +132,14 @@ export default function GoogleSignInButton() {
             setBusy(true);
             setError(null);
             try {
-              const payload = await googleLogin(response.credential);
+              const payload = await (mode === "link" ? linkCustomerGoogle(response.credential) : googleLogin(response.credential));
               saveCustomerSession(payload);
-              router.push("/account");
+              if (mode === "link") {
+                setLinked(true);
+                setBusy(false);
+              } else {
+                router.push("/account");
+              }
             } catch (err) {
               setError(
                 err instanceof Error
@@ -165,7 +172,7 @@ export default function GoogleSignInButton() {
     return () => {
       cancelled = true;
     };
-  }, [router]);
+  }, [router, mode]);
 
   if (!GOOGLE_CLIENT_ID) {
     return (
@@ -175,7 +182,7 @@ export default function GoogleSignInButton() {
           disabled
           className="w-full cursor-not-allowed rounded-lg border border-neutral-300 bg-white px-4 py-3 text-sm font-medium text-neutral-400"
         >
-          Sign in with Google
+          {mode === "link" ? "Link Google account" : "Sign in with Google"}
         </button>
         <p className="mt-2 text-center text-xs text-neutral-400">
           Google sign-in is not configured yet.
@@ -186,6 +193,7 @@ export default function GoogleSignInButton() {
 
   return (
     <div>
+      {linked ? <p role="status" className="mb-3 text-sm text-green-700">Google account linked.</p> : null}
       <div
         ref={hostRef}
         aria-busy={busy}
