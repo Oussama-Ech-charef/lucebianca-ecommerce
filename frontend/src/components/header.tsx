@@ -506,7 +506,7 @@ export default function Header() {
             aria-hidden="true"
             tabIndex={-1}
             onClick={() => setOpen("cart", false)}
-            className="absolute inset-0 bg-black/40"
+            className="cart-backdrop-enter absolute inset-0 bg-black/45 backdrop-blur-[2px]"
           />
           <div
             ref={cartDialogRef}
@@ -514,42 +514,54 @@ export default function Header() {
             aria-modal="true"
             aria-label="Shopping cart"
             tabIndex={-1}
-            className="absolute right-0 top-0 flex max-h-[85vh] w-full max-w-sm flex-col border-l border-neutral-200 bg-white shadow-xl"
+            className="cart-drawer-enter absolute inset-y-0 right-0 flex h-full w-full max-w-md flex-col border-l border-neutral-200 bg-white shadow-2xl"
           >
             <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-5">
-              <h2 className="font-serif text-xl">Your Cart</h2>
+              <div className="flex items-baseline gap-2.5">
+                <h2 className="font-serif text-xl tracking-tight text-neutral-900">
+                  Your Cart
+                </h2>
+                {totalItems > 0 && (
+                  <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-medium text-neutral-600 tabular-nums">
+                    {totalItems} {totalItems === 1 ? "item" : "items"}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 aria-label="Close cart"
                 onClick={() => setOpen("cart", false)}
-                className="rounded-[4px] p-1 text-neutral-700"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
               >
                 <CloseIcon />
               </button>
             </div>
 
             {items.length === 0 ? (
-              <div className="p-6">
-                <p className="mt-4 text-sm text-neutral-600">
-                  Your cart is empty.
+              <div className="flex flex-1 flex-col items-center justify-center px-8 text-center">
+                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-neutral-100 text-neutral-500">
+                  <CartIcon className="h-6 w-6" />
+                </div>
+                <p className="mt-5 font-serif text-lg text-neutral-900">
+                  Your cart is empty
                 </p>
-                <p className="mt-2 text-xs text-neutral-400">
-                  Add something you love from the shop.
+                <p className="mt-1.5 max-w-xs text-sm text-neutral-500">
+                  Explore our latest casual luxury pieces and add your favorites here.
                 </p>
                 <Link
                   href="/shop"
                   onClick={() => setOpen("cart", false)}
-                  className="mt-6 inline-block text-sm font-medium text-neutral-900 underline underline-offset-4"
+                  className="mt-6 inline-flex items-center justify-center rounded-lg bg-neutral-900 px-6 py-3 text-sm font-medium text-white transition-colors hover:bg-neutral-800"
                 >
                   Continue shopping
                 </Link>
               </div>
             ) : (
               <>
-                <div className="flex-1 overflow-y-auto px-6 py-4">
+                <div className="flex-1 overflow-y-auto px-6 py-2">
                   <ul className="divide-y divide-neutral-100">
                     {items.map((item) => (
-                      <li key={item.variant_id} className="flex gap-4 py-4">
+                      <li key={item.variant_id} className="flex gap-4 py-5">
                         <Link
                           href={`/product/${item.product_slug}`}
                           onClick={() => setOpen("cart", false)}
@@ -560,97 +572,109 @@ export default function Header() {
                               src={item.image_url}
                               alt={item.product_name}
                               fallbackText={item.product_name.charAt(0)}
-                              width={72}
-                              height={72}
-                              imageClassName="h-[72px] w-[72px] rounded-md border border-neutral-200 object-cover"
-                              fallbackClassName="flex h-[72px] w-[72px] items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300"
+                              width={80}
+                              height={80}
+                              imageClassName="h-20 w-20 rounded-lg border border-neutral-200 bg-neutral-50 object-cover"
+                              fallbackClassName="flex h-20 w-20 items-center justify-center rounded-lg border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300"
                             />
                           ) : (
-                            <div className="flex h-[72px] w-[72px] items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300">
+                            <div className="flex h-20 w-20 items-center justify-center rounded-lg border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300">
                               {item.product_name.charAt(0)}
                             </div>
                           )}
                         </Link>
-                        <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 flex-col justify-between">
                           <div className="flex items-start justify-between gap-2">
-                            <Link
-                              href={`/product/${item.product_slug}`}
-                              onClick={() => setOpen("cart", false)}
-                              className="truncate font-serif text-sm text-neutral-900"
-                            >
-                              {item.product_name}
-                            </Link>
+                            <div className="min-w-0">
+                              <Link
+                                href={`/product/${item.product_slug}`}
+                                onClick={() => setOpen("cart", false)}
+                                className="block truncate font-serif text-sm font-medium text-neutral-900 hover:underline"
+                              >
+                                {item.product_name}
+                              </Link>
+                              <p className="mt-0.5 text-xs text-neutral-500">
+                                {item.size} · {item.color}
+                              </p>
+                            </div>
                             <button
                               type="button"
                               aria-label={`Remove ${item.product_name}`}
                               onClick={() => removeItem(item.variant_id)}
-                              className="p-0.5 text-neutral-400 transition-colors hover:text-neutral-900"
+                              className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
                             >
                               <CloseIcon />
                             </button>
                           </div>
-                          <p className="mt-0.5 text-xs text-neutral-500">
-                            {item.size} · {item.color}
-                          </p>
-                          <p className="mt-0.5 text-xs text-neutral-500">
-                            {formatPrice(item.unit_price)} each
-                          </p>
-                          <div className="mt-2 flex items-center gap-2">
-                            <button
-                              type="button"
-                              aria-label={`Decrease ${item.product_name} quantity`}
-                              onClick={() =>
-                                updateQuantity(item.variant_id, item.quantity - 1)
-                              }
-                              disabled={item.quantity <= 1}
-                              className="flex h-7 w-7 items-center justify-center rounded border border-neutral-300 text-neutral-600 transition-colors hover:border-neutral-900 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:text-neutral-300"
-                            >
-                              −
-                            </button>
-                            <span
-                              className="w-6 text-center text-sm tabular-nums"
-                              aria-label="Quantity"
-                            >
-                              {item.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={`Increase ${item.product_name} quantity`}
-                              onClick={() =>
-                                updateQuantity(item.variant_id, item.quantity + 1)
-                              }
-                              disabled={item.quantity >= item.stock_quantity}
-                              className="flex h-7 w-7 items-center justify-center rounded border border-neutral-300 text-neutral-600 transition-colors hover:border-neutral-900 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:text-neutral-300"
-                            >
-                              +
-                            </button>
+
+                          <div className="mt-3 flex items-center justify-between gap-3">
+                            <div className="inline-flex items-center rounded-lg border border-neutral-200 bg-white">
+                              <button
+                                type="button"
+                                aria-label={`Decrease ${item.product_name} quantity`}
+                                onClick={() =>
+                                  updateQuantity(item.variant_id, item.quantity - 1)
+                                }
+                                disabled={item.quantity <= 1}
+                                className="flex h-7 w-7 items-center justify-center text-sm text-neutral-600 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:text-neutral-300"
+                              >
+                                −
+                              </button>
+                              <span
+                                className="w-7 text-center text-xs font-medium tabular-nums text-neutral-900"
+                                aria-label="Quantity"
+                              >
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={`Increase ${item.product_name} quantity`}
+                                onClick={() =>
+                                  updateQuantity(item.variant_id, item.quantity + 1)
+                                }
+                                disabled={item.quantity >= item.stock_quantity}
+                                className="flex h-7 w-7 items-center justify-center text-sm text-neutral-600 transition-colors hover:text-neutral-900 disabled:cursor-not-allowed disabled:text-neutral-300"
+                              >
+                                +
+                              </button>
+                            </div>
+                            <div className="text-right">
+                              <p className="text-sm font-medium tabular-nums text-neutral-900">
+                                {formatPrice(item.unit_price * item.quantity)}
+                              </p>
+                              {item.quantity > 1 && (
+                                <p className="text-[11px] text-neutral-400 tabular-nums">
+                                  {formatPrice(item.unit_price)} each
+                                </p>
+                              )}
+                            </div>
                           </div>
                         </div>
-                        <p className="text-sm font-medium tabular-nums">
-                          {formatPrice(item.unit_price * item.quantity)}
-                        </p>
                       </li>
                     ))}
                   </ul>
                 </div>
-                <div className="border-t border-neutral-200 px-6 py-5">
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-neutral-600">Total</span>
-                    <span className="font-serif text-lg tabular-nums">
+                <div className="border-t border-neutral-200 bg-neutral-50/80 px-6 py-5">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-sm font-medium text-neutral-600">Subtotal</span>
+                    <span className="font-serif text-xl font-medium tabular-nums text-neutral-900">
                       {formatPrice(totalPrice)}
                     </span>
                   </div>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Shipping and promo codes calculated at checkout.
+                  </p>
                   <Link
                     href="/checkout"
                     onClick={() => setOpen("cart", false)}
-                    className="mt-4 block rounded-lg bg-neutral-900 px-4 py-3 text-center text-sm font-medium text-white transition-colors hover:bg-neutral-700"
+                    className="mt-4 block rounded-lg bg-neutral-900 px-4 py-3.5 text-center text-sm font-medium text-white shadow-xs transition-colors hover:bg-neutral-800"
                   >
                     Checkout
                   </Link>
                   <Link
                     href="/cart"
                     onClick={() => setOpen("cart", false)}
-                    className="mt-2 block text-center text-sm text-neutral-600 underline underline-offset-4 transition-colors hover:text-neutral-900"
+                    className="mt-2.5 block text-center text-xs font-medium text-neutral-600 underline underline-offset-4 transition-colors hover:text-neutral-900"
                   >
                     View full cart
                   </Link>
