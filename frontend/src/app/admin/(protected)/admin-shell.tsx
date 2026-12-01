@@ -97,10 +97,21 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => ({
-    "/admin/categories": pathname === "/admin/categories" || pathname.startsWith("/admin/categories/"),
-    "/admin/settings": pathname === "/admin/settings" || pathname.startsWith("/admin/settings/"),
-  }));
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  function scheduleHoverGroup(href: string | null, delayMs: number) {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => {
+      setHoveredGroup(href);
+    }, delayMs);
+  }
+
+  function closeGroupMenus(href: string) {
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    setHoveredGroup(null);
+    setExpandedGroups((prev) => ({ ...prev, [href]: false }));
+  }
   const [mobileState, setMobileState] = useState<{ path: string; open: boolean }>({
     path: pathname,
     open: false,
@@ -270,7 +281,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   const hasChildren = Boolean(item.children?.length);
                   const isHovered = hoveredGroup === item.href;
                   const showChildren =
-                    hasChildren && !collapsed && (Boolean(expandedGroups[item.href]) || isHovered || active);
+                    hasChildren && !collapsed && (Boolean(expandedGroups[item.href]) || isHovered);
                   const showFlyout = hasChildren && collapsed && isHovered;
 
                   return (
@@ -278,12 +289,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                       key={item.href}
                       className="relative"
                       onMouseEnter={() => {
-                        if (hasChildren) setHoveredGroup(item.href);
+                        if (hasChildren) scheduleHoverGroup(item.href, 120);
                       }}
                       onMouseLeave={() => {
-                        if (hasChildren) {
-                          setHoveredGroup((cur) => (cur === item.href ? null : cur));
-                        }
+                        if (hasChildren) scheduleHoverGroup(null, 220);
                       }}
                     >
                       <div className="flex items-center gap-1">
@@ -292,9 +301,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                           aria-current={active ? "page" : undefined}
                           title={collapsed && !hasChildren ? item.label : undefined}
                           onClick={() => {
-                            if (hasChildren) {
-                              setExpandedGroups((prev) => ({ ...prev, [item.href]: true }));
-                            }
+                            if (hasChildren) closeGroupMenus(item.href);
                           }}
                           className={`flex flex-1 items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
                             collapsed ? "justify-center" : ""
@@ -305,7 +312,19 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                           }`}
                         >
                           <Icon className="h-4 w-4 shrink-0" />
-                          {!collapsed && <span className="truncate">{item.label}</span>}
+                          {!collapsed && (
+                            <span className="flex min-w-0 flex-1 items-center justify-between gap-2">
+                              <span className="truncate">{item.label}</span>
+                              {hasChildren && active && !showChildren && item.children && (
+                                <Suspense fallback={null}>
+                                  <ActiveTabBadge
+                                    items={item.children}
+                                    defaultTab={item.defaultTab ?? ""}
+                                  />
+                                </Suspense>
+                              )}
+                            </span>
+                          )}
                         </Link>
                         {hasChildren && !collapsed && (
                           <button
@@ -329,18 +348,28 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                         )}
                       </div>
 
-                      {showChildren && item.children && (
-                        <Suspense fallback={null}>
-                          <NavSubLinks
-                            items={item.children}
-                            activeParent={active}
-                            defaultTab={item.defaultTab ?? ""}
-                          />
-                        </Suspense>
+                      {hasChildren && !collapsed && item.children && (
+                        <div
+                          className={`grid transition-all duration-300 ease-in-out ${
+                            showChildren ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0 pointer-events-none"
+                          }`}
+                          aria-hidden={!showChildren}
+                        >
+                          <div className="overflow-hidden">
+                            <Suspense fallback={null}>
+                              <NavSubLinks
+                                items={item.children}
+                                activeParent={active}
+                                defaultTab={item.defaultTab ?? ""}
+                                onSelect={() => closeGroupMenus(item.href)}
+                              />
+                            </Suspense>
+                          </div>
+                        </div>
                       )}
 
                       {showFlyout && item.children && (
-                        <div className="absolute left-full top-0 z-50 ml-1 w-48 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg">
+                        <div className="absolute left-full top-0 z-50 ml-1 w-48 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg transition-opacity duration-200">
                           <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
                             {item.label}
                           </p>
@@ -350,6 +379,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                               activeParent={active}
                               defaultTab={item.defaultTab ?? ""}
                               flyout
+                              onSelect={() => closeGroupMenus(item.href)}
                             />
                           </Suspense>
                         </div>
@@ -583,16 +613,37 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   );
 }
 
+function ActiveTabBadge({
+  items,
+  defaultTab,
+}: {
+  items: { label: string; href: string; tab: string }[];
+  defaultTab: string;
+}) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const currentTab = items.some((item) => item.tab === tabParam) ? tabParam : defaultTab;
+  const activeItem = items.find((item) => item.tab === currentTab);
+  if (!activeItem) return null;
+  return (
+    <span className="shrink-0 rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-medium text-neutral-200">
+      {activeItem.label}
+    </span>
+  );
+}
+
 function NavSubLinks({
   items,
   activeParent,
   defaultTab,
   flyout = false,
+  onSelect,
 }: {
   items: { label: string; href: string; tab: string }[];
   activeParent: boolean;
   defaultTab: string;
   flyout?: boolean;
+  onSelect?: () => void;
 }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -606,6 +657,7 @@ function NavSubLinks({
           <li key={sub.href}>
             <Link
               href={sub.href}
+              onClick={onSelect}
               className={`block rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
                 subActive
                   ? "bg-neutral-100 text-neutral-900"

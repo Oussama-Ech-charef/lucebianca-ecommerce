@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionDialog } from "@/components/action-dialog";
+import CustomSelect from "@/components/custom-select";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -337,23 +338,20 @@ export default function OrdersClient() {
   }
 
   const statusSelect = (order: AdminOrder, compact = false) => (
-    <select
-      aria-label={`Status for order #${order.id}`}
+    <CustomSelect
+      ariaLabel={`Status for order #${order.id}`}
       value={order.status}
       disabled={updatingId === order.id}
-      onChange={(event) =>
-        handleStatusChange(order.id, event.target.value as OrderStatus)
+      compact={compact}
+      className={compact ? "" : "min-w-[132px]"}
+      options={STATUS_OPTIONS.map((status) => ({
+        value: status,
+        label: STATUS_LABELS[status],
+      }))}
+      onChange={(nextValue) =>
+        handleStatusChange(order.id, nextValue as OrderStatus)
       }
-      className={`select-field rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm outline-none transition-colors focus:border-neutral-900 focus:ring-1 focus:ring-neutral-900 disabled:cursor-not-allowed disabled:opacity-60 ${
-        compact ? "w-full" : ""
-      }`}
-    >
-      {STATUS_OPTIONS.map((status) => (
-        <option key={status} value={status}>
-          {STATUS_LABELS[status]}
-        </option>
-      ))}
-    </select>
+    />
   );
 
   const paymentText = (order: AdminOrder) => (
@@ -403,24 +401,24 @@ export default function OrdersClient() {
               : "Manage customer orders"}
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-neutral-600 sm:hidden">
+        <div className="flex items-center gap-2 text-sm text-neutral-600 sm:hidden">
           <span className="shrink-0">Status</span>
-          <select
-            aria-label="Filter orders by status"
+          <CustomSelect
+            ariaLabel="Filter orders by status"
             value={statusFilter}
-            onChange={(event) =>
-              changeFilter(event.target.value as OrderStatus | "")
+            compact
+            options={[
+              { value: "", label: "All statuses" },
+              ...STATUS_OPTIONS.map((status) => ({
+                value: status,
+                label: STATUS_LABELS[status],
+              })),
+            ]}
+            onChange={(nextValue) =>
+              changeFilter(nextValue as OrderStatus | "")
             }
-            className="select-field rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-sm outline-none transition-colors focus:border-neutral-900 focus:ring-1 focus:ring-neutral-900"
-          >
-            <option value="">All statuses</option>
-            {STATUS_OPTIONS.map((status) => (
-              <option key={status} value={status}>
-                {STATUS_LABELS[status]}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
       </div>
 
       {/* Quick status filter pills */}
@@ -479,7 +477,7 @@ export default function OrdersClient() {
       ) : (
         <>
           {/* Desktop table (lg+) */}
-          <div className="hidden overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-xs lg:block">
+          <div className="hidden overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-xs lg:block lg:overflow-visible">
             <table className="w-full border-collapse text-left">
               <thead>
                 <tr className="border-b border-neutral-200 bg-neutral-50/70 text-[11px] uppercase tracking-wider text-neutral-500">

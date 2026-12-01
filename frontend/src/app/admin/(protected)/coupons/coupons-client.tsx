@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionDialog } from "@/components/action-dialog";
+import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
 
 import { useRouter } from "next/navigation";
@@ -484,20 +485,22 @@ export default function CouponsClient() {
               <label htmlFor="coupon-type" className={labelClass}>
                 Discount type
               </label>
-              <select
+              <CustomSelect
                 id="coupon-type"
+                ariaLabel="Discount type"
                 value={form.discount_type}
-                onChange={(event) =>
+                compact
+                options={[
+                  { value: "percentage", label: "Percentage" },
+                  { value: "fixed", label: "Fixed amount (MAD)" },
+                ]}
+                onChange={(nextValue) =>
                   setForm((current) => ({
                     ...current,
-                    discount_type: event.target.value as "percentage" | "fixed",
+                    discount_type: nextValue as "percentage" | "fixed",
                   }))
                 }
-                className={inputClass}
-              >
-                <option value="percentage">Percentage</option>
-                <option value="fixed">Fixed amount (MAD)</option>
-              </select>
+              />
             </div>
 
             <div>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionDialog } from "@/components/action-dialog";
+import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
 
 import { useEffect, useState } from "react";
@@ -1032,32 +1033,28 @@ export default function ProductForm({ productId }: ProductFormProps) {
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <select
-                          aria-label={`Size for variant ${index + 1}`}
+                        <CustomSelect
+                          ariaLabel={`Size for variant ${index + 1}`}
                           value={variant.size ?? ""}
-                          onChange={(e) => updateExistingVariant(index, "size", e.target.value)}
-                          className={inputClass}
-                        >
-                          <option value="">Select size</option>
-                          {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label={`Color for variant ${index + 1}`}
+                          placeholder="Select size"
+                          compact
+                          options={[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => updateExistingVariant(index, "size", nextValue)}
+                        />
+                        <CustomSelect
+                          ariaLabel={`Color for variant ${index + 1}`}
                           value={variant.color ?? ""}
-                          onChange={(e) => updateExistingVariant(index, "color", e.target.value)}
-                          className={inputClass}
-                        >
-                          <option value="">Select color</option>
-                          {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Select color"
+                          compact
+                          options={[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => updateExistingVariant(index, "color", nextValue)}
+                        />
                         <input
                           type="text"
                           placeholder="SKU"
@@ -1111,38 +1108,28 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50/60 p-4">
                       <p className="mb-3 text-sm font-medium text-neutral-900">Add new variant</p>
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <select
-                          aria-label="Size for new variant"
+                        <CustomSelect
+                          ariaLabel="Size for new variant"
                           value={newVariant.size ?? ""}
-                          onChange={(e) => setNewVariant({ ...newVariant, size: e.target.value })}
-                          className={inputClass}
-                        >
-                          <option value="">Select size</option>
-                          {availableSizes.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                          {newVariant.size && !availableSizes.includes(newVariant.size) && (
-                            <option value={newVariant.size}>{newVariant.size}</option>
-                          )}
-                        </select>
-                        <select
-                          aria-label="Color for new variant"
+                          placeholder="Select size"
+                          compact
+                          options={[...new Set([...availableSizes, newVariant.size].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => setNewVariant({ ...newVariant, size: nextValue })}
+                        />
+                        <CustomSelect
+                          ariaLabel="Color for new variant"
                           value={newVariant.color ?? ""}
-                          onChange={(e) => setNewVariant({ ...newVariant, color: e.target.value })}
-                          className={inputClass}
-                        >
-                          <option value="">Select color</option>
-                          {availableColors.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                          {newVariant.color && !availableColors.includes(newVariant.color) && (
-                            <option value={newVariant.color}>{newVariant.color}</option>
-                          )}
-                        </select>
+                          placeholder="Select color"
+                          compact
+                          options={[...new Set([...availableColors, newVariant.color].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => setNewVariant({ ...newVariant, color: nextValue })}
+                        />
                         <input
                           type="text"
                           placeholder="SKU"
@@ -1229,32 +1216,28 @@ export default function ProductForm({ productId }: ProductFormProps) {
                       </div>
 
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <select
-                          aria-label={`Size for variant ${index + 1}`}
+                        <CustomSelect
+                          ariaLabel={`Size for variant ${index + 1}`}
                           value={variant.size ?? ""}
-                          onChange={(e) => updateVariant(index, "size", e.target.value)}
-                          className={inputClass}
-                        >
-                          <option value="">Select size</option>
-                          {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
-                        <select
-                          aria-label={`Color for variant ${index + 1}`}
+                          placeholder="Select size"
+                          compact
+                          options={[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => updateVariant(index, "size", nextValue)}
+                        />
+                        <CustomSelect
+                          ariaLabel={`Color for variant ${index + 1}`}
                           value={variant.color ?? ""}
-                          onChange={(e) => updateVariant(index, "color", e.target.value)}
-                          className={inputClass}
-                        >
-                          <option value="">Select color</option>
-                          {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                          placeholder="Select color"
+                          compact
+                          options={[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => ({
+                            value: opt,
+                            label: opt,
+                          }))}
+                          onChange={(nextValue) => updateVariant(index, "color", nextValue)}
+                        />
                         <input
                           type="text"
                           placeholder="SKU"
