@@ -17,6 +17,7 @@ use App\Repositories\ProductImageRepository;
 use App\Repositories\ProductRepository;
 use App\Repositories\ProductVariantRepository;
 use App\Services\CloudinaryService;
+use App\Services\ProductService;
 use PDO;
 use PDOException;
 use RuntimeException;
@@ -86,7 +87,7 @@ final class ProductsController extends Controller
      */
     public function store(Request $request): never
     {
-        $this->validateProductBoundary($request->all());
+        ProductService::assertProductBoundary($request->all());
         $name      = trim((string) $request->input('name', ''));
         $basePrice = (string) $request->input('base_price', '');
         $salePrice = trim((string) $request->input('sale_price', ''));
@@ -286,7 +287,7 @@ final class ProductsController extends Controller
      */
     public function update(Request $request, array $params): never
     {
-        $this->validateProductBoundary($request->all());
+        ProductService::assertProductBoundary($request->all());
         $id      = (int) ($params['id'] ?? 0);
         $product = $this->products->findById($id);
         if ($product === null) {
@@ -456,7 +457,7 @@ final class ProductsController extends Controller
      */
     public function storeVariant(Request $request, array $params): never
     {
-        $this->validateVariantBoundary($request->all());
+        ProductService::assertVariantBoundary($request->all());
         $productId = (int) ($params['id'] ?? 0);
         $product   = $this->products->findById($productId);
         if ($product === null) {
@@ -516,7 +517,7 @@ final class ProductsController extends Controller
      */
     public function updateVariant(Request $request, array $params): never
     {
-        $this->validateVariantBoundary($request->all(), '', true);
+        ProductService::assertVariantBoundary($request->all(), '', true);
         $id      = (int) ($params['id'] ?? 0);
         $variant = $this->variants->findById($id);
         if ($variant === null) {
@@ -636,6 +637,45 @@ final class ProductsController extends Controller
      * image when the product has none yet; is_main (index) / sort_order[] may
      * be provided in the multipart body to override defaults.
      */
+    public function attachLibraryImages(Request $request, array $params): never
+    {
+        $id = (int) ($params['id'] ?? 0);
+        if ($this->products->findById($id) === null) $this->error('Product not found.', 404);
+        $ids = $request->input('public_ids');
+        if (!is_array($ids)) $this->error('Choose images from the library.', 422);
+        try {
+            $assets = (new CloudinaryService())->resolveImages($ids);
+        } catch (ValidationException $e) {
+            $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
+        } catch (\Throwable) {
+            $this->error('The image library is unavailable. Please try again.', 502);
+        }
+        $db = Database::get();
+        try {
+            $db->beginTransaction();
+            if ($this->products->findById($id, true) === null) throw new RuntimeException('Product no longer exists.');
+            $rows = $this->images->listByProduct($id);
+            $urls = array_column($rows, 'image_url');
+            $new = array_values(array_filter($assets, static fn ($asset) => !in_array($asset['image_url'], $urls, true)));
+            $base = $rows === [] ? 0 : max(array_column($rows, 'sort_order'));
+            $sorts = \App\Services\ImageSortOrder::resolve(null, count($new), (int) $base);
+            $hasMain = in_array(1, array_map('intval', array_column($rows, 'is_main')), true);
+            foreach ($new as $i => $asset) {
+                $main = !$hasMain && $i === 0 ? 1 : 0;
+                $imageId = $this->images->create($id, $asset['image_url'], $main, $sorts[$i]);
+                $rows[] = ['id' => $imageId, 'image_url' => $asset['image_url'], 'is_main' => $main, 'sort_order' => $sorts[$i]];
+            }
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db->inTransaction()) $db->rollBack();
+            // These assets predate this request and must never be compensated/deleted.
+            if ($e instanceof ValidationException) $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
+            $this->error('Images could not be attached. Please retry.', 500);
+        }
+        $this->cache->clear();
+        $this->json(['data' => ['product_id' => $id, 'images' => $rows]], 200);
+    }
+
     public function uploadImages(Request $request, array $params): never
     {
         $id      = (int) ($params['id'] ?? 0);
@@ -679,163 +719,91 @@ final class ProductsController extends Controller
             $this->error('Validation failed.', 422, ['errors' => $errors]);
         }
 
-        // Upload every validated image to Cloudinary first.
+        // Reject invalid orders and a known default overflow before uploading.
+        // Recheck the base under the product lock after upload because another
+        // request can add images between this snapshot and the transaction.
+        $this->validateStringFields($request, ['is_main'], true);
+        $preflightRows = $this->images->listByProduct($id);
+        $preflightBase = 0;
+        foreach ($preflightRows as $row) {
+            $preflightBase = max($preflightBase, (int) $row['sort_order']);
+        }
+        \App\Services\ImageSortOrder::resolve($request->query('sort_order'), count($valid), $preflightBase);
+
+        // Upload every validated image before the short database transaction.
+        // Keep each public id so a failed batch can be compensated.
         $cloudinary = new CloudinaryService();
-        $urls       = [];
+        $assets     = [];
         try {
             foreach ($valid as $file) {
-                $urls[] = $cloudinary->upload($file['tmp_name']);
+                $assets[] = $cloudinary->uploadAsset($file['tmp_name']);
             }
         } catch (RuntimeException $e) {
-            $this->error('Image upload failed: ' . $e->getMessage(), 502);
+            foreach ($assets as $asset) {
+                $cloudinary->delete($asset['public_id']);
+            }
+            \App\Core\ErrorLogger::logEvent('warning', 'Cloudinary upload failed.', null, [
+                'provider' => 'cloudinary',
+                'exception' => $e::class,
+            ]);
+            $this->error('Image upload is unavailable. Check the API connection and try again.', 502);
         }
 
-        // --- is_main / sort_order handling ---
-        $existingCount     = $this->images->countByProduct($id);
-        $existingRows      = $this->images->listByProduct($id);
-        $baseSort          = 0;
-        foreach ($existingRows as $row) {
-            $baseSort = max($baseSort, (int) $row['sort_order']);
-        }
+        $db = null;
+        try {
+            $db = Database::get();
+            $db->beginTransaction();
+            // Serialize main-image selection per product before reading images.
+            if ($this->products->findById($id, true) === null) {
+                throw new RuntimeException('Product no longer exists.');
+            }
 
-        // Multipart scalars arrive in $_POST (exposed via query()).
-        $mainRequested = $request->query('is_main');
-        $targetMain    = null;
-        if ($mainRequested !== null && $mainRequested !== '') {
-            if (is_numeric($mainRequested)) {
-                $targetMain = (int) $mainRequested;
-            } elseif (in_array((string) $mainRequested, ['1', 'true', 'on', 'yes'], true)) {
+            $existingRows = $this->images->listByProduct($id);
+            $baseSort = 0;
+            foreach ($existingRows as $row) {
+                $baseSort = max($baseSort, (int) $row['sort_order']);
+            }
+            $sorts = \App\Services\ImageSortOrder::resolve($request->query('sort_order'), count($assets), $baseSort);
+            $existingCount = count($existingRows);
+            $mainRequested = $request->query('is_main');
+            $targetMain = null;
+            if ($mainRequested !== null && $mainRequested !== '') {
+                if (is_numeric($mainRequested)) {
+                    $targetMain = (int) $mainRequested;
+                } elseif (in_array((string) $mainRequested, ['1', 'true', 'on', 'yes'], true)) {
+                    $targetMain = 0;
+                }
+            } elseif ($existingCount === 0) {
                 $targetMain = 0;
             }
-        } elseif ($existingCount === 0) {
-            $targetMain = 0; // first image of a product with no images yet = main
-        }
 
-        $sortsInput = $request->query('sort_order');
-        $sorts      = is_array($sortsInput) ? $sortsInput : [];
+            if ($targetMain !== null && $targetMain >= 0 && $targetMain < count($assets)) {
+                $this->images->clearMain($id);
+            }
 
-        if ($targetMain !== null && $targetMain >= 0 && $targetMain < count($urls)) {
-            $this->images->clearMain($id); // keep exactly one main image
-        }
-
-        $inserted = [];
-        foreach ($urls as $i => $url) {
-            $sort  = isset($sorts[$i]) && is_numeric($sorts[$i]) ? (int) $sorts[$i] : $baseSort + 1 + $i;
-            $isMain = ($targetMain !== null && $targetMain === $i) ? 1 : 0;
-            $imageId = $this->images->create($id, $url, $isMain, $sort);
-            $inserted[] = [
-                'id'         => $imageId,
-                'image_url'  => $url,
-                'is_main'    => $isMain,
-                'sort_order' => $sort,
-            ];
+            $inserted = [];
+            foreach ($assets as $i => $asset) {
+                $sort = $sorts[$i];
+                $isMain = ($targetMain !== null && $targetMain === $i) ? 1 : 0;
+                $imageId = $this->images->create($id, $asset['url'], $isMain, $sort);
+                $inserted[] = ['id' => $imageId, 'image_url' => $asset['url'], 'is_main' => $isMain, 'sort_order' => $sort];
+            }
+            $db->commit();
+        } catch (\Throwable $e) {
+            if ($db instanceof PDO && $db->inTransaction()) {
+                $db->rollBack();
+            }
+            foreach ($assets as $asset) {
+                $cloudinary->delete($asset['public_id']);
+            }
+            if ($e instanceof ValidationException) {
+                $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
+            }
+            $this->error('Image upload could not be saved. Please retry.', 500);
         }
 
         $this->cache->clear();
         $this->json(['data' => ['product_id' => $id, 'images' => $inserted]], 201);
     }
 
-    /** Reject unsupported types and database overflows before scalar casts. */
-    private function validateProductBoundary(array $body): void
-    {
-        $errors = [];
-        foreach (['name' => 150, 'slug' => 180, 'meta_title' => 160, 'meta_description' => 320] as $field => $maximum) {
-            if (!array_key_exists($field, $body)) {
-                continue;
-            }
-            if (!is_string($body[$field])) {
-                $errors[$field] = 'Value must be text.';
-            } elseif (mb_strlen(trim($body[$field])) > $maximum) {
-                $errors[$field] = 'Value must be at most ' . $maximum . ' characters.';
-            }
-        }
-        if (array_key_exists('description', $body) && $body['description'] !== null) {
-            if (!is_string($body['description'])) {
-                $errors['description'] = 'Description must be text or null.';
-            } elseif (strlen($body['description']) > 65535) {
-                $errors['description'] = 'Description must fit within 65535 UTF-8 bytes.';
-            }
-        }
-        foreach (['base_price', 'sale_price'] as $field) {
-            if (array_key_exists($field, $body)
-                && !(($field === 'sale_price' && $body[$field] === null) || $this->isPriceScalar($body[$field]))) {
-                $errors[$field] = 'Price must be a decimal amount.';
-            }
-        }
-        if (array_key_exists('category_id', $body) && $body['category_id'] !== null && $body['category_id'] !== ''
-            && !$this->isUnsignedInteger($body['category_id'], 1)) {
-            $errors['category_id'] = 'Category must be a valid positive integer.';
-        }
-        if (array_key_exists('is_active', $body) && !is_bool($body['is_active'])
-            && !in_array($body['is_active'], [0, 1, '0', '1'], true)) {
-            $errors['is_active'] = 'is_active must be 0 or 1.';
-        }
-        if (array_key_exists('variants', $body) && is_array($body['variants'])) {
-            foreach ($body['variants'] as $index => $variant) {
-                if (!is_array($variant)) {
-                    $errors['variants.' . $index] = 'Each variant must be an object.';
-                    continue;
-                }
-                $errors += $this->variantBoundaryErrors($variant, 'variants.' . $index . '.');
-            }
-        }
-        if ($errors !== []) {
-            throw new ValidationException($errors);
-        }
-    }
-
-    private function validateVariantBoundary(array $body, string $prefix = '', bool $requireStockExpectation = false): void
-    {
-        $errors = $this->variantBoundaryErrors($body, $prefix, $requireStockExpectation);
-        if ($errors !== []) {
-            throw new ValidationException($errors);
-        }
-    }
-
-    private function variantBoundaryErrors(array $body, string $prefix = '', bool $requireStockExpectation = false): array
-    {
-        $errors = [];
-        foreach (['size' => 10, 'color' => 50, 'sku' => 60] as $field => $maximum) {
-            if (!array_key_exists($field, $body)) {
-                continue;
-            }
-            if (!is_string($body[$field])) {
-                $errors[$prefix . $field] = 'Value must be text.';
-            } elseif (mb_strlen(trim($body[$field])) > $maximum) {
-                $errors[$prefix . $field] = 'Value must be at most ' . $maximum . ' characters.';
-            }
-        }
-        if (array_key_exists('price', $body) && $body['price'] !== null && !$this->isPriceScalar($body['price'])) {
-            $errors[$prefix . 'price'] = 'Price must be a decimal amount or null.';
-        }
-        if (array_key_exists('stock_quantity', $body)) {
-            if (!$this->isUnsignedInteger($body['stock_quantity'])) {
-                $errors[$prefix . 'stock_quantity'] = 'Stock quantity must be an integer between 0 and 4294967295.';
-            }
-            if ($requireStockExpectation
-                && (!array_key_exists('expected_stock_quantity', $body) || !$this->isUnsignedInteger($body['expected_stock_quantity']))) {
-                $errors[$prefix . 'expected_stock_quantity'] = 'Reload the current stock before changing its quantity.';
-            }
-        }
-        return $errors;
-    }
-
-    private function isPriceScalar(mixed $value): bool
-    {
-        return is_string($value) || is_int($value) || (is_float($value) && is_finite($value));
-    }
-
-    private function isUnsignedInteger(mixed $value, int $minimum = 0): bool
-    {
-        if (is_int($value)) {
-            return $value >= $minimum && $value <= 4294967295;
-        }
-        if (!is_string($value) || $value === '' || !ctype_digit($value)) {
-            return false;
-        }
-        $digits = ltrim($value, '0');
-        $digits = $digits === '' ? '0' : $digits;
-        return (strlen($digits) < 10 || (strlen($digits) === 10 && strcmp($digits, '4294967295') <= 0))
-            && (int) $digits >= $minimum;
-    }
 }

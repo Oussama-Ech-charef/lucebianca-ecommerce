@@ -30,10 +30,14 @@ final class SettingsRepository extends Repository
     /**
      * Get multiple settings by keys.
      *
+     * Checkout can hold shared locks on the selected primary-key rows while it
+     * creates the order. Concurrent checkouts may read them, while settings
+     * updates to those rows wait until the checkout transaction completes.
+     *
      * @param string[] $keys
      * @return array<string, string> Key-value pairs (missing keys omitted)
      */
-    public function getMultiple(array $keys, bool $forUpdate = false): array
+    public function getMultiple(array $keys, bool $lockForShare = false): array
     {
         if (empty($keys)) {
             return [];
@@ -41,14 +45,14 @@ final class SettingsRepository extends Repository
 
         $keys = array_values(array_unique($keys));
         sort($keys, SORT_STRING);
-        if ($forUpdate && !$this->db->inTransaction()) {
+        if ($lockForShare && !$this->db->inTransaction()) {
             throw new \LogicException('Checkout settings locks require a transaction.');
         }
 
         $placeholders = implode(',', array_fill(0, count($keys), '?'));
         $stmt = $this->db->prepare("
             SELECT setting_key AS `key`, setting_value AS value FROM settings WHERE setting_key IN ($placeholders)
-            ORDER BY setting_key" . ($forUpdate ? ' FOR UPDATE' : ''));
+            ORDER BY setting_key" . ($lockForShare ? ' LOCK IN SHARE MODE' : ''));
 
         foreach ($keys as $index => $key) {
             $stmt->bindValue($index + 1, $key, PDO::PARAM_STR);

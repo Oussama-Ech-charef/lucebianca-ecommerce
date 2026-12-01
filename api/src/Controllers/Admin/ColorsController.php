@@ -26,6 +26,7 @@ final class ColorsController extends Controller
 
     public function store(Request $request): never
     {
+        $this->validateStringFields($request, ['name']);
         $name = trim((string) $request->input('name', ''));
 
         if ($name === '') {

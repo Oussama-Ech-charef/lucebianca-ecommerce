@@ -46,6 +46,7 @@ final class ProductController extends Controller
      */
     public function index(Request $request): never
     {
+        $this->validateStringFields($request, ['search', 'category', 'size', 'color'], true);
         $page    = max(1, (int) $request->query('page', 1));
         $perPage = min(100, max(1, (int) $request->query('per_page', 12)));
 
@@ -109,6 +110,8 @@ final class ProductController extends Controller
             $this->error('Product not found.', 404);
         }
 
+        $reviewPage = $this->reviews->getApprovedPage($product->id);
+        $reviewCount = $this->reviews->countApprovedByProduct($product->id);
         $this->json([
             'data' => [
                 ...$product->toArray(),
@@ -117,7 +120,8 @@ final class ProductController extends Controller
                     $this->variants->listByProduct($product->id)
                 ),
                 'images'   => $this->images->listByProduct($product->id),
-                'reviews'  => $this->reviews->getApprovedByProduct($product->id),
+                'reviews'  => $reviewPage['items'],
+                'reviews_meta' => ['total' => $reviewCount, 'next_cursor' => $reviewPage['next_cursor']],
                 'average_rating' => $this->reviews->getAverageRating($product->id),
             ],
         ]);

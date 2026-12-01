@@ -4,6 +4,8 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\Controller;
 use App\Core\ConflictException;
+use App\Core\Cache;
+use App\Core\ErrorLogger;
 use App\Core\Request;
 use App\Core\Slugger;
 use App\Core\ValidationException;
@@ -42,6 +44,13 @@ final class CategoriesController extends Controller
      */
     public function store(Request $request): never
     {
+        $typeErrors = Validator::validate(
+            ['name' => $request->input('name'), 'slug' => $request->input('slug')],
+            ['name' => ['string', ['max_chars', 100]], 'slug' => ['string', ['max_chars', 120]]]
+        );
+        if ($typeErrors !== []) {
+            throw new ValidationException($typeErrors);
+        }
         $name = trim((string) $request->input('name', ''));
 
         $errors = Validator::validate(
@@ -55,6 +64,9 @@ final class CategoriesController extends Controller
 
         $givenSlug = trim((string) ($request->input('slug') ?? ''));
         $baseSlug = Slugger::make($givenSlug !== '' ? $givenSlug : $name);
+        if (strlen($baseSlug) > 120) {
+            throw new ValidationException(['slug' => 'Generated slug must be at most 120 characters.']);
+        }
         $slug = $baseSlug;
         $n = 2;
 
@@ -64,6 +76,9 @@ final class CategoriesController extends Controller
                     throw new ConflictException('Slug already exists.');
                 }
                 $slug = "{$baseSlug}-{$n}";
+                if (strlen($slug) > 120) {
+                    throw new ValidationException(['slug' => 'Generated slug must be at most 120 characters.']);
+                }
                 $n++;
             }
 
@@ -91,6 +106,10 @@ final class CategoriesController extends Controller
         $errors = [];
         $fields = [];
         $body = $request->all();
+        $typeErrors = Validator::validate($body, ['name' => ['string', ['max_chars', 100]], 'slug' => ['string', ['max_chars', 120]]]);
+        if ($typeErrors !== []) {
+            throw new ValidationException($typeErrors);
+        }
 
         if (isset($body['name'])) {
             $name = trim((string) $body['name']);
@@ -103,7 +122,7 @@ final class CategoriesController extends Controller
 
         if (isset($body['slug'])) {
             $slug = Slugger::make((string) $body['slug'], Slugger::make($category->name));
-            if ($slug === '') {
+            if ($slug === '' || strlen($slug) > 120) {
                 $errors['slug'] = 'Slug is invalid.';
             } elseif ($this->categories->slugExists($slug, $id)) {
                 $this->error('Slug already exists.', 409);
@@ -117,6 +136,9 @@ final class CategoriesController extends Controller
         }
 
         $this->categories->update($id, $fields);
+        if ($fields !== []) {
+            $this->invalidateCatalogCache();
+        }
         $updated = $this->categories->findById($id);
 
         $this->json(['data' => $updated->toArray()]);
@@ -138,6 +160,18 @@ final class CategoriesController extends Controller
         }
 
         $this->categories->delete($id);
+        $this->invalidateCatalogCache();
         $this->noContent();
+    }
+
+    private function invalidateCatalogCache(): void
+    {
+        try {
+            (new Cache())->clear();
+        } catch (\Throwable) {
+            // A successful category mutation must not be reported as failed
+            // simply because local cache storage is unavailable.
+            ErrorLogger::logEvent('warning', 'Category catalog cache invalidation failed');
+        }
     }
 }
