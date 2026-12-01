@@ -1,9 +1,14 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import CategoriesClient from "./categories-client";
 
-export const metadata: Metadata = { title: "Categories" };
+export const metadata: Metadata = { title: "Catalog" };
 
 export default function CategoriesPage() {
-  return <CategoriesClient />;
+  return (
+    <Suspense fallback={null}>
+      <CategoriesClient />
+    </Suspense>
+  );
 }

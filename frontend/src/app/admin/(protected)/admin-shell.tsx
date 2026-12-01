@@ -2,8 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { adminTokenExpiry, clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
@@ -20,23 +20,70 @@ import { useModalDialog } from "@/lib/use-modal-dialog";
  * alone never grants access — the API verifies the JWT on every request.
  */
 
-const ADMIN_SECTIONS = [
-  { label: "Dashboard", href: "/admin/dashboard" },
-  { label: "Orders", href: "/admin/orders" },
-  { label: "Products", href: "/admin/products" },
-  { label: "Categories", href: "/admin/categories" },
-  { label: "Customers", href: "/admin/customers" },
-  { label: "Reviews", href: "/admin/reviews" },
-  { label: "Messages", href: "/admin/messages" },
-  { label: "Coupons", href: "/admin/coupons" },
-  { label: "Settings", href: "/admin/settings" },
+type NavItem = {
+  label: string;
+  href: string;
+  icon: (props: { className?: string }) => ReactNode;
+  children?: { label: string; href: string; tab: "categories" | "sizes" | "colors" }[];
+};
+
+const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: "Overview",
+    items: [
+      { label: "Dashboard", href: "/admin/dashboard", icon: DashboardIcon },
+    ],
+  },
+  {
+    title: "Sales",
+    items: [
+      { label: "Orders", href: "/admin/orders", icon: OrdersIcon },
+      { label: "Customers", href: "/admin/customers", icon: CustomersIcon },
+      { label: "Coupons", href: "/admin/coupons", icon: CouponsIcon },
+    ],
+  },
+  {
+    title: "Catalog",
+    items: [
+      { label: "Products", href: "/admin/products", icon: ProductsIcon },
+      {
+        label: "Catalog",
+        href: "/admin/categories",
+        icon: CatalogIcon,
+        children: [
+          { label: "Categories", href: "/admin/categories", tab: "categories" },
+          { label: "Sizes", href: "/admin/categories?tab=sizes", tab: "sizes" },
+          { label: "Colors", href: "/admin/categories?tab=colors", tab: "colors" },
+        ],
+      },
+    ],
+  },
+  {
+    title: "Engagement",
+    items: [
+      { label: "Reviews", href: "/admin/reviews", icon: ReviewsIcon },
+      { label: "Messages", href: "/admin/messages", icon: MessagesIcon },
+    ],
+  },
+  {
+    title: "System",
+    items: [
+      { label: "Settings", href: "/admin/settings", icon: SettingsIcon },
+    ],
+  },
 ];
+
+const ADMIN_SECTIONS = ADMIN_GROUPS.flatMap((group) => group.items);
 
 export default function AdminShell({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [collapsed, setCollapsed] = useState(false);
+  const [catalogExpanded, setCatalogExpanded] = useState(() =>
+    pathname === "/admin/categories" || pathname.startsWith("/admin/categories/")
+  );
   const [mobileState, setMobileState] = useState<{ path: string; open: boolean }>({
     path: pathname,
     open: false,
@@ -137,108 +184,153 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
 
+  const activeSection = ADMIN_SECTIONS.find((section) => isActive(section.href))?.label ?? "Admin";
+
   return (
-    <div className="flex min-h-screen flex-col bg-neutral-50">
-      <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex h-16 max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8 md:h-20">
-          <Link
-            href="/admin/orders"
-            className="flex items-center gap-2 py-1 min-w-0"
-            aria-label="Luce Bianca Admin dashboard"
-          >
-            <Image
-              src="/logo.png"
-              alt=""
-              width={126}
-              height={84}
-              priority
-              className="h-8 w-auto shrink-0 sm:h-10 md:h-12"
-            />
-            <span className="flex flex-col leading-none">
-              <span className="font-serif text-sm font-medium text-neutral-900 sm:text-base">
-                Luce Bianca
-              </span>
-              <span className="text-[10px] uppercase tracking-[0.2em] text-neutral-500 sm:text-xs sm:tracking-[0.3em]">
-                Admin
-              </span>
-            </span>
-          </Link>
-
-          <div className="flex items-center gap-1 sm:gap-2">
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="hidden rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900 md:inline-flex"
-            >
-              Log out
-            </button>
-            <button
-              type="button"
-              aria-label={mobileOpen ? "Close menu" : "Open menu"}
-              aria-expanded={mobileOpen}
-              onClick={() => setMobileOpen((open) => !open)}
-              className="flex h-10 w-10 items-center justify-center rounded-[4px] text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 md:hidden"
-            >
-              {mobileOpen ? <CloseIcon /> : <MenuIcon />}
-            </button>
-          </div>
-        </div>
-
-        <div className="hidden border-t border-neutral-100 bg-white md:block">
-          <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-            <nav
-              aria-label="Admin sections"
-              className="flex gap-1 overflow-x-auto sm:gap-2"
-            >
-              {ADMIN_SECTIONS.map((section) => {
-                const active = isActive(section.href);
-                return (
-                  <Link
-                    key={section.href}
-                    href={section.href}
-                    aria-current={active ? "page" : undefined}
-                    className={`whitespace-nowrap border-b-2 px-3 py-2.5 text-sm transition-colors ${
-                      active
-                        ? "border-neutral-900 font-medium text-neutral-900"
-                        : "border-transparent font-medium text-neutral-500 hover:border-neutral-300 hover:text-neutral-900"
-                    }`}
-                  >
-                    {section.label}
-                  </Link>
-                );
-              })}
-            </nav>
-          </div>
-        </div>
-      </header>
-
-      {mobileOpen ? (
+    <div className="flex min-h-screen bg-neutral-50 text-neutral-900">
+      {/* Desktop collapsible light sidebar */}
+      <aside
+        className={`hidden md:flex md:flex-col md:sticky md:top-0 md:h-screen md:shrink-0 border-r border-neutral-200 bg-white transition-[width] duration-200 ${
+          collapsed ? "w-[72px]" : "w-64"
+        }`}
+      >
         <div
-          ref={mobileContainerRef}
-          className="fixed inset-0 z-[60] md:hidden"
+          className={`flex h-16 items-center border-b border-neutral-200 ${
+            collapsed ? "justify-center px-2" : "justify-between px-4"
+          }`}
         >
+          {!collapsed && (
+            <Link
+              href="/admin/dashboard"
+              className="flex items-center gap-2.5 min-w-0 py-1"
+              aria-label="Luce Bianca Admin dashboard"
+            >
+              <Image
+                src="/logo.png"
+                alt=""
+                width={126}
+                height={84}
+                priority
+                className="h-8 w-auto shrink-0"
+              />
+              <span className="flex flex-col leading-none truncate">
+                <span className="font-serif text-sm font-medium text-neutral-900">
+                  Luce Bianca
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.25em] text-neutral-500">
+                  Admin
+                </span>
+              </span>
+            </Link>
+          )}
           <button
             type="button"
-            aria-label="Close menu"
-            aria-hidden="true"
-            tabIndex={-1}
-            onClick={() => setMobileOpen(false)}
-            className="absolute inset-0 bg-black/40"
-          />
-          <nav
-            ref={mobileDialogRef}
-            aria-label="Mobile admin"
-            role="dialog"
-            aria-modal="true"
-            tabIndex={-1}
-            className="absolute bottom-0 right-0 top-0 flex w-72 max-w-[80%] flex-col bg-white p-6 shadow-xl"
+            onClick={() => setCollapsed((prev) => !prev)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            aria-expanded={!collapsed}
+            title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="flex h-8 w-8 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
           >
-            <div className="flex items-center justify-between gap-2">
+            <SidebarToggleIcon collapsed={collapsed} />
+          </button>
+        </div>
+
+        <nav
+          aria-label="Admin sections"
+          className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+        >
+          {ADMIN_GROUPS.map((group) => (
+            <div key={group.title}>
+              {!collapsed && (
+                <p className="mb-1.5 px-2.5 text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400">
+                  {group.title}
+                </p>
+              )}
+              <ul className="space-y-1">
+                {group.items.map((item) => {
+                  const active = isActive(item.href);
+                  const Icon = item.icon;
+                  const hasChildren = Boolean(item.children?.length);
+                  const showChildren = hasChildren && !collapsed && (catalogExpanded || active);
+
+                  return (
+                    <li key={item.href}>
+                      <div className="flex items-center gap-1">
+                        <Link
+                          href={item.href}
+                          aria-current={active ? "page" : undefined}
+                          title={collapsed ? item.label : undefined}
+                          className={`flex flex-1 items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
+                            collapsed ? "justify-center" : ""
+                          } ${
+                            active
+                              ? "bg-neutral-900 text-white"
+                              : "text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          {!collapsed && <span className="truncate">{item.label}</span>}
+                        </Link>
+                        {hasChildren && !collapsed && (
+                          <button
+                            type="button"
+                            onClick={() => setCatalogExpanded((prev) => !prev)}
+                            aria-label={showChildren ? "Collapse Catalog sub-links" : "Expand Catalog sub-links"}
+                            aria-expanded={showChildren}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
+                          >
+                            <ChevronIcon open={showChildren} />
+                          </button>
+                        )}
+                      </div>
+
+                      {showChildren && item.children && (
+                        <Suspense fallback={null}>
+                          <CatalogSubLinks items={item.children} activeParent={active} />
+                        </Suspense>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </nav>
+
+        <div className="border-t border-neutral-200 p-3 space-y-1">
+          <Link
+            href="/"
+            title={collapsed ? "View Store" : undefined}
+            className={`flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900 ${
+              collapsed ? "justify-center" : ""
+            }`}
+          >
+            <ExternalStoreIcon className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>View Store</span>}
+          </Link>
+          <button
+            type="button"
+            onClick={handleLogout}
+            disabled={loggingOut}
+            title={collapsed ? "Log out" : undefined}
+            className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-900 disabled:opacity-50 ${
+              collapsed ? "justify-center" : ""
+            }`}
+          >
+            <LogoutIcon className="h-4 w-4 shrink-0" />
+            {!collapsed && <span>{loggingOut ? "Logging out..." : "Log out"}</span>}
+          </button>
+        </div>
+      </aside>
+
+      {/* Main content column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-40 border-b border-neutral-200 bg-white/95 backdrop-blur">
+          <div className="flex h-16 items-center justify-between px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center gap-3 min-w-0">
               <Link
-                href="/admin/orders"
-                onClick={() => setMobileOpen(false)}
-                className="flex items-center gap-2"
+                href="/admin/dashboard"
+                className="flex items-center gap-2 py-1 min-w-0 md:hidden"
                 aria-label="Luce Bianca Admin dashboard"
               >
                 <Image
@@ -246,7 +338,8 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   alt=""
                   width={126}
                   height={84}
-                  className="h-8 w-auto"
+                  priority
+                  className="h-8 w-auto shrink-0"
                 />
                 <span className="flex flex-col leading-none">
                   <span className="font-serif text-sm font-medium text-neutral-900">
@@ -257,55 +350,205 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   </span>
                 </span>
               </Link>
+              <div className="hidden md:flex items-center gap-2 text-sm">
+                <span className="text-neutral-400">Admin</span>
+                <span className="text-neutral-300">/</span>
+                <span className="font-medium text-neutral-900">{activeSection}</span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <Link
+                href="/"
+                className="hidden rounded-md border border-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-900 md:inline-flex"
+              >
+                View Store
+              </Link>
               <button
                 type="button"
-                aria-label="Close menu"
-                onClick={() => setMobileOpen(false)}
-                className="rounded-[4px] p-1 text-neutral-700"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="hidden rounded-md border border-neutral-300 px-3 py-1.5 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900 disabled:opacity-50 md:inline-flex"
               >
-                <CloseIcon />
+                Log out
+              </button>
+              <button
+                type="button"
+                aria-label={mobileOpen ? "Close menu" : "Open menu"}
+                aria-expanded={mobileOpen}
+                onClick={() => setMobileOpen((open) => !open)}
+                className="flex h-10 w-10 items-center justify-center rounded-[4px] text-neutral-700 transition-colors hover:bg-neutral-100 hover:text-neutral-900 md:hidden"
+              >
+                {mobileOpen ? <CloseIcon /> : <MenuIcon />}
               </button>
             </div>
-            <div className="mt-8 flex flex-col gap-6">
-              {ADMIN_SECTIONS.map((section) => {
-                const active = isActive(section.href);
-                return (
-                  <Link
-                    key={section.href}
-                    href={section.href}
-                    onClick={() => setMobileOpen(false)}
-                    aria-current={active ? "page" : undefined}
-                    className={`font-serif text-2xl ${
-                      active
-                        ? "text-neutral-900 underline underline-offset-8"
-                        : "text-neutral-900"
-                    }`}
-                  >
-                    {section.label}
-                  </Link>
-                );
-              })}
-            </div>
+          </div>
+        </header>
+
+        {mobileOpen ? (
+          <div
+            ref={mobileContainerRef}
+            className="fixed inset-0 z-[60] md:hidden"
+          >
             <button
               type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="mt-8 rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900"
+              aria-label="Close menu"
+              aria-hidden="true"
+              tabIndex={-1}
+              onClick={() => setMobileOpen(false)}
+              className="absolute inset-0 bg-black/40"
+            />
+            <nav
+              ref={mobileDialogRef}
+              aria-label="Mobile admin"
+              role="dialog"
+              aria-modal="true"
+              tabIndex={-1}
+              className="absolute bottom-0 right-0 top-0 flex w-72 max-w-[80%] flex-col overflow-y-auto bg-white p-6 shadow-xl"
             >
-              Log out
-            </button>
-            <p className="mt-auto text-xs uppercase tracking-[0.3em] text-neutral-400">
-              Luce Bianca
-            </p>
-          </nav>
-        </div>
-      ) : null}
+              <div className="flex items-center justify-between gap-2">
+                <Link
+                  href="/admin/dashboard"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex items-center gap-2"
+                  aria-label="Luce Bianca Admin dashboard"
+                >
+                  <Image
+                    src="/logo.png"
+                    alt=""
+                    width={126}
+                    height={84}
+                    className="h-8 w-auto"
+                  />
+                  <span className="flex flex-col leading-none">
+                    <span className="font-serif text-sm font-medium text-neutral-900">
+                      Luce Bianca
+                    </span>
+                    <span className="text-[10px] uppercase tracking-[0.2em] text-neutral-500">
+                      Admin
+                    </span>
+                  </span>
+                </Link>
+                <button
+                  type="button"
+                  aria-label="Close menu"
+                  onClick={() => setMobileOpen(false)}
+                  className="rounded-[4px] p-1 text-neutral-700"
+                >
+                  <CloseIcon />
+                </button>
+              </div>
+              <div className="mt-6 flex flex-col gap-5">
+                {ADMIN_GROUPS.map((group) => (
+                  <div key={group.title}>
+                    <p className="mb-2 text-[11px] font-medium uppercase tracking-[0.14em] text-neutral-400">
+                      {group.title}
+                    </p>
+                    <div className="flex flex-col gap-1">
+                      {group.items.map((section) => {
+                        const active = isActive(section.href);
+                        const Icon = section.icon;
+                        return (
+                          <div key={section.href}>
+                            <Link
+                              href={section.href}
+                              onClick={() => setMobileOpen(false)}
+                              aria-current={active ? "page" : undefined}
+                              className={`flex items-center gap-3 rounded-lg px-3 py-2 text-base font-medium ${
+                                active
+                                  ? "bg-neutral-900 text-white"
+                                  : "text-neutral-700 hover:bg-neutral-100"
+                              }`}
+                            >
+                              <Icon className="h-4 w-4 shrink-0" />
+                              <span>{section.label}</span>
+                            </Link>
+                            {section.children && (
+                              <div className="mt-1 ml-6 flex flex-col gap-1 border-l border-neutral-200 pl-3">
+                                {section.children.map((sub) => (
+                                  <Link
+                                    key={sub.href}
+                                    href={sub.href}
+                                    onClick={() => setMobileOpen(false)}
+                                    className="rounded-md px-2 py-1 text-sm text-neutral-600 hover:bg-neutral-100 hover:text-neutral-900"
+                                  >
+                                    {sub.label}
+                                  </Link>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="mt-8 flex flex-col gap-2 border-t border-neutral-200 pt-4">
+                <Link
+                  href="/"
+                  onClick={() => setMobileOpen(false)}
+                  className="rounded-md border border-neutral-200 px-4 py-2 text-center text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900"
+                >
+                  View Store
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  className="rounded-md border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900"
+                >
+                  Log out
+                </button>
+              </div>
+              <p className="mt-6 text-xs uppercase tracking-[0.3em] text-neutral-400">
+                Luce Bianca
+              </p>
+            </nav>
+          </div>
+        ) : null}
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
-        {logoutError ? <p role="alert" className="mb-4 text-sm text-red-700">{logoutError}</p> : null}
-        {children}
-      </main>
+        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8">
+          {logoutError ? <p role="alert" className="mb-4 text-sm text-red-700">{logoutError}</p> : null}
+          {children}
+        </main>
+      </div>
     </div>
+  );
+}
+
+function CatalogSubLinks({
+  items,
+  activeParent,
+}: {
+  items: { label: string; href: string; tab: "categories" | "sizes" | "colors" }[];
+  activeParent: boolean;
+}) {
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const currentTab: "categories" | "sizes" | "colors" =
+    tabParam === "sizes" || tabParam === "colors" ? tabParam : "categories";
+
+  return (
+    <ul className="mt-1 ml-5 space-y-0.5 border-l border-neutral-200 pl-3">
+      {items.map((sub) => {
+        const subActive = activeParent && currentTab === sub.tab;
+        return (
+          <li key={sub.href}>
+            <Link
+              href={sub.href}
+              className={`block rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                subActive
+                  ? "bg-neutral-100 text-neutral-900"
+                  : "text-neutral-500 hover:bg-neutral-50 hover:text-neutral-900"
+              }`}
+            >
+              {sub.label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 
@@ -335,6 +578,142 @@ function CloseIcon() {
       aria-hidden="true"
     >
       <path d="m6 6 12 12M18 6 6 18" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function SidebarToggleIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg
+      className="h-4 w-4"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      aria-hidden="true"
+    >
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M9 4v16" />
+      {collapsed ? (
+        <path d="m13 9 3 3-3 3" strokeLinecap="round" strokeLinejoin="round" />
+      ) : (
+        <path d="m16 9-3 3 3 3" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  );
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      aria-hidden="true"
+    >
+      <path d="m6 9 6 6 6-6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function DashboardIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <rect x="3" y="3" width="7" height="9" rx="1" />
+      <rect x="14" y="3" width="7" height="5" rx="1" />
+      <rect x="14" y="12" width="7" height="9" rx="1" />
+      <rect x="3" y="16" width="7" height="5" rx="1" />
+    </svg>
+  );
+}
+
+function OrdersIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M3 6h18M16 10a4 4 0 0 1-8 0" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CustomersIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CouponsIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82Z" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="7" cy="7" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function ProductsIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="m7.5 4.27 9 5.15M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="m3.3 7 8.7 5 8.7-5M12 22V12" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CatalogIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M3 6h18M3 12h18M3 18h18" strokeLinecap="round" />
+      <circle cx="7" cy="6" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+      <circle cx="17" cy="18" r="1.5" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+function ReviewsIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function MessagesIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function SettingsIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function ExternalStoreIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14 21 3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function LogoutIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }

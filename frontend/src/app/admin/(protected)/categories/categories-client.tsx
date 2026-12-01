@@ -3,7 +3,7 @@
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -36,7 +36,15 @@ type Color = {
 export default function CategoriesClient() {
   const { confirmAction, showNotice } = useActionDialog();
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<"categories" | "sizes" | "colors">("categories");
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: "categories" | "sizes" | "colors" =
+    tabParam === "sizes" || tabParam === "colors" ? tabParam : "categories";
+
+  function setActiveTab(tab: "categories" | "sizes" | "colors") {
+    const target = tab === "categories" ? "/admin/categories" : `/admin/categories?tab=${tab}`;
+    router.replace(target, { scroll: false });
+  }
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
