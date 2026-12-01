@@ -7,7 +7,9 @@ const executablePath = process.env.LB_BROWSER_EXECUTABLE ?? "C:/Program Files/Go
 const browser = await chromium.launch({ executablePath, headless: true });
 try {
   const context = await browser.newContext();
-  const token = "synthetic-admin-token";
+  const token = `header.${Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).toString("base64url")}.synthetic`;
   await context.addInitScript(({ token }) => {
     localStorage.setItem("lucebianca:admin:session:v1", JSON.stringify({ token, admin: {
       id: 1, name: "Test Admin", email: "admin@example.test", role: "admin", created_at: "2026-01-01",

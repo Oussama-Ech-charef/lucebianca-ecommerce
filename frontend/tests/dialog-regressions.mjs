@@ -16,7 +16,9 @@ if (!existsSync(executablePath)) {
 
 const CART_KEY = "lucebianca:cart:v1";
 const ADMIN_KEY = "lucebianca:admin:session:v1";
-const adminToken = "synthetic-admin-token";
+const adminToken = `header.${Buffer.from(
+  JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+).toString("base64url")}.synthetic`;
 const fixtureItem = {
   variant_id: 101,
   product_id: 1,
@@ -523,6 +525,9 @@ try {
 
       const reopened = await openDialog(page, trigger, "Mobile admin");
       await reopened.getByRole("button", { name: "Log out", exact: true }).click();
+      const logoutConfirm = page.getByRole("dialog", { name: "Confirm sign out", exact: true });
+      await logoutConfirm.waitFor({ state: "visible" });
+      await logoutConfirm.getByRole("button", { name: "Confirm", exact: true }).click();
       await page.waitForURL(/\/admin\/login$/);
       await until(
         () => page.evaluate(() => document.body.style.overflow === ""),
