@@ -97,10 +97,15 @@ export function BulkSelectAll({ bulk, className = "" }: { bulk: BulkSelection; c
 
 export function BulkToolbar({ bulk, mobileClass = "md:hidden" }: { bulk: BulkSelection; mobileClass?: string }) {
   if (bulk.items.length === 0 && !bulk.summary) return null;
-  return <div className="my-3 flex flex-wrap items-center gap-3">
-    <span className={`${mobileClass} inline-flex items-center gap-2 text-sm`}><BulkSelectAll bulk={bulk} />Select all shown</span>
-    <button type="button" disabled={bulk.busy || bulk.selected.length === 0} onClick={() => void bulk.removeSelected()}
-      className="min-h-10 rounded-lg bg-red-700 px-4 text-sm font-medium text-white hover:bg-red-800 focus-visible:outline-2 focus-visible:outline-offset-2 disabled:opacity-50">
+  const hasSelection = bulk.selected.length > 0;
+  return <div className="flex flex-wrap items-center gap-3">
+    <span className={`${mobileClass} inline-flex items-center gap-2 text-sm text-neutral-700`}><BulkSelectAll bulk={bulk} />Select all shown</span>
+    <button type="button" disabled={bulk.busy || !hasSelection} onClick={() => void bulk.removeSelected()}
+      className={`min-h-9 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${
+        hasSelection
+          ? "bg-red-600 text-white hover:bg-red-700"
+          : "cursor-not-allowed border border-neutral-200 bg-white text-neutral-400"
+      }`}>
       {bulk.busy ? "Deleting…" : `Delete selected (${bulk.selected.length})`}
     </button>
     {bulk.summary && <p role="status" className="basis-full break-words text-sm text-neutral-800">{bulk.summary}</p>}

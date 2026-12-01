@@ -40,7 +40,7 @@ export default function MessagesClient() {
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState<MessagesResponse["meta"] | null>(null);
-  const [filter, setFilter] = useState<"all" | "unread" | "read">("unread");
+  const [filter, setFilter] = useState<"all" | "unread" | "read">("all");
   const [viewMessage, setViewMessage] = useState<Message | null>(null);
 
   const sessionExpired = useCallback(() => {
@@ -190,72 +190,88 @@ export default function MessagesClient() {
   }
 
   return (
-    <div className="p-6">
-      <h1 className="mb-6 text-2xl font-semibold">Contact Messages</h1>
+    <div className="space-y-6">
+      <div>
+        <h1 className="font-serif text-2xl font-medium tracking-tight text-neutral-900 sm:text-3xl">Contact Messages</h1>
+        <p className="mt-1 text-sm text-neutral-500">
+          {meta !== null ? `${meta.total} message${meta.total === 1 ? "" : "s"}` : "Customer inquiries from the storefront"}
+        </p>
+      </div>
 
-      <BulkToolbar bulk={bulk} mobileClass="" />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter messages by status">
+          <button
+            type="button"
+            onClick={() => { setFilter("all"); setPage(1); }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              filter === "all"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+            }`}
+          >
+            All
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFilter("unread"); setPage(1); }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              filter === "unread"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+            }`}
+          >
+            Unread
+          </button>
+          <button
+            type="button"
+            onClick={() => { setFilter("read"); setPage(1); }}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              filter === "read"
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+            }`}
+          >
+            Read
+          </button>
+        </div>
 
-      <div className="mb-4 flex gap-2">
-        <button
-          onClick={() => { setFilter("unread"); setPage(1); }}
-          className={`rounded px-4 py-2 text-sm font-medium ${
-            filter === "unread"
-              ? "bg-neutral-900 text-white"
-              : "bg-neutral-100 hover:bg-neutral-200"
-          }`}
-        >
-          Unread
-        </button>
-        <button
-          onClick={() => { setFilter("read"); setPage(1); }}
-          className={`rounded px-4 py-2 text-sm font-medium ${
-            filter === "read"
-              ? "bg-neutral-900 text-white"
-              : "bg-neutral-100 hover:bg-neutral-200"
-          }`}
-        >
-          Read
-        </button>
-        <button
-          onClick={() => { setFilter("all"); setPage(1); }}
-          className={`rounded px-4 py-2 text-sm font-medium ${
-            filter === "all"
-              ? "bg-neutral-900 text-white"
-              : "bg-neutral-100 hover:bg-neutral-200"
-          }`}
-        >
-          All
-        </button>
+        <BulkToolbar bulk={bulk} mobileClass="" />
       </div>
 
       {messages.length === 0 ? (
-        <p className="text-sm text-neutral-500">No messages found.</p>
+        <p className="rounded-xl border border-neutral-200 bg-white py-12 text-center text-sm text-neutral-500">
+          No messages found.
+        </p>
       ) : (
         <>
           <div className="space-y-4">
             {messages.map((message) => (
               <div
                 key={message.id}
-                className={`rounded-lg border p-4 ${
+                className={`rounded-xl border p-5 shadow-xs ${
                   message.is_read === 0
-                    ? "border-blue-200 bg-blue-50"
-                    : "border-neutral-200"
+                    ? "border-blue-200 bg-blue-50/50"
+                    : "border-neutral-200 bg-white"
                 }`}
               >
-                <div className="mb-2 flex items-start justify-between">
-                  <BulkCheckbox bulk={bulk} id={message.id} label={`message #${message.id} from ${message.name}`} />
-                  <div>
-                    <p className="font-medium">{message.name}</p>
-                    <p className="text-sm text-neutral-600">{message.email}</p>
-                    <p className="text-xs text-neutral-500">
-                      {new Date(message.created_at).toLocaleString()}
-                    </p>
+                <div className="mb-3 flex items-start justify-between gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="pt-1">
+                      <BulkCheckbox bulk={bulk} id={message.id} label={`message #${message.id} from ${message.name}`} />
+                    </div>
+                    <div>
+                      <p className="font-medium text-neutral-900">{message.name}</p>
+                      <p className="text-sm text-neutral-600">{message.email}</p>
+                      <p className="text-xs text-neutral-500">
+                        {new Date(message.created_at).toLocaleString()}
+                      </p>
+                    </div>
                   </div>
                   <span
-                    className={`inline-block rounded px-2 py-1 text-xs font-medium ${
+                    className={`inline-block shrink-0 rounded border px-2 py-0.5 text-xs font-medium ${
                       message.is_read === 0
-                        ? "bg-blue-100 text-blue-700"
-                        : "bg-neutral-100 text-neutral-600"
+                        ? "border-blue-200 bg-blue-50 text-blue-700"
+                        : "border-neutral-200 bg-neutral-100 text-neutral-600"
                     }`}
                   >
                     {message.is_read === 0 ? "Unread" : "Read"}
