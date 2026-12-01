@@ -7,6 +7,7 @@ use App\Core\Request;
 use App\Core\Validator;
 use App\Repositories\ProductRepository;
 use App\Repositories\ReviewRepository;
+use App\Services\ReviewCursor;
 
 /**
  * ReviewController — public review submission.
@@ -20,6 +21,19 @@ final class ReviewController extends Controller
     {
         $this->reviews = new ReviewRepository();
         $this->products = new ProductRepository();
+    }
+
+    /** GET /api/products/{slug}/reviews — bounded approved review page. */
+    public function index(Request $request, array $params): never
+    {
+        $product = $this->products->findActiveBySlug($params['slug'] ?? '');
+        if ($product === null) $this->error('Product not found.', 404);
+        $cursor = $request->query('before');
+        if ($cursor !== null && !is_string($cursor)) {
+            $this->error('Validation failed.', 422, ['errors' => ['before' => 'Invalid review cursor.']]);
+        }
+        $page = $this->reviews->getApprovedPage($product->id, $cursor === null ? null : ReviewCursor::decode($cursor));
+        $this->json(['data' => $page['items'], 'meta' => ['next_cursor' => $page['next_cursor']]]);
     }
 
     /**
@@ -68,6 +82,10 @@ final class ReviewController extends Controller
             $this->error('Please verify your email before submitting a review.', 403);
         }
         $rating = $request->input('rating');
+        $commentErrors = Validator::validate(['comment' => $request->input('comment')], ['comment' => ['string', ['max_bytes', 65535]]]);
+        if ($commentErrors !== []) {
+            $this->error('Validation failed.', 422, ['errors' => $commentErrors]);
+        }
         $comment = trim((string) $request->input('comment', ''));
 
         $errors = Validator::validate(
@@ -75,20 +93,20 @@ final class ReviewController extends Controller
             ['rating' => ['required']]
         );
 
-        if (!is_numeric($rating) || (int) $rating < 1 || (int) $rating > 5) {
-            $errors['rating'] = 'Rating must be between 1 and 5.';
+        if (!Validator::nonNegativeIntegerBetween($rating, 1, 5)) {
+            $errors['rating'] = 'Rating must be a whole number between 1 and 5.';
         }
 
         if ($errors !== []) {
             $this->error('Validation failed.', 422, ['errors' => $errors]);
         }
 
-        $reviewId = $this->reviews->create(
-            $product->id,
-            $userId,
-            (int) $rating,
-            $comment !== '' ? $comment : null
-        );
+        try {
+            $reviewId = $this->reviews->createWithQuota($product->id, $userId, (int) $rating, $comment !== '' ? $comment : null);
+        } catch (\App\Core\RateLimitException $e) {
+            header('Retry-After: ' . $e->retryAfter);
+            $this->error($e->getMessage(), 429, ['retry_after' => $e->retryAfter]);
+        }
 
         $this->json([
             'data' => [

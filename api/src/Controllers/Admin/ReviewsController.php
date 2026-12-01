@@ -53,7 +53,9 @@ final class ReviewsController extends Controller
     public function approve(Request $request, array $params): never
     {
         $id = (int) ($params['id'] ?? 0);
-        $this->reviews->updateApproval($id, 1);
+        if (!$this->reviews->updateApproval($id, 1)) {
+            $this->error('Review not found.', 404);
+        }
         $this->json(['message' => 'Review approved.']);
     }
 
@@ -63,7 +65,9 @@ final class ReviewsController extends Controller
     public function reject(Request $request, array $params): never
     {
         $id = (int) ($params['id'] ?? 0);
-        $this->reviews->updateApproval($id, 0);
+        if (!$this->reviews->updateApproval($id, 0)) {
+            $this->error('Review not found.', 404);
+        }
         $this->json(['message' => 'Review rejected.']);
     }
 

@@ -39,6 +39,13 @@ final class ContactController extends Controller
      */
     public function store(Request $request): never
     {
+        $typeErrors = Validator::validate(
+            ['message' => $request->input('message'), 'website' => $request->input('website')],
+            ['message' => ['string'], 'website' => ['string']]
+        );
+        if ($typeErrors !== []) {
+            $this->error('Validation failed.', 422, ['errors' => $typeErrors]);
+        }
         $message = trim((string) $request->input('message', ''));
         $website = trim((string) $request->input('website', ''));
 
@@ -75,22 +82,29 @@ final class ContactController extends Controller
 
             $errors = Validator::validate(
                 ['message' => $message],
-                ['message' => ['required', ['min', self::MESSAGE_MIN_LENGTH]]]
+                ['message' => ['required', ['min', self::MESSAGE_MIN_LENGTH], ['max_bytes', 65535]]]
             );
 
             if ($errors !== []) {
                 $this->error('Validation failed.', 422, ['errors' => $errors]);
             }
         } else {
+            $typeErrors = Validator::validate(
+                ['name' => $request->input('name'), 'email' => $request->input('email')],
+                ['name' => ['string'], 'email' => ['string']]
+            );
+            if ($typeErrors !== []) {
+                $this->error('Validation failed.', 422, ['errors' => $typeErrors]);
+            }
             $name  = trim((string) $request->input('name', ''));
             $email = trim((string) $request->input('email', ''));
 
             $errors = Validator::validate(
                 ['name' => $name, 'email' => $email, 'message' => $message],
                 [
-                    'name'    => ['required', ['min', 2]],
-                    'email'   => ['required', 'email'],
-                    'message' => ['required', ['min', self::MESSAGE_MIN_LENGTH]],
+                    'name'    => ['required', ['min', 2], ['max_chars', 100]],
+                    'email'   => ['required', 'email', ['max_chars', 150]],
+                    'message' => ['required', ['min', self::MESSAGE_MIN_LENGTH], ['max_bytes', 65535]],
                 ]
             );
 

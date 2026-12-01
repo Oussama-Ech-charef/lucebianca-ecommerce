@@ -33,11 +33,15 @@ final class NewsletterController extends Controller
      */
     public function subscribe(Request $request): never
     {
+        $typeErrors = Validator::validate(['email' => $request->input('email')], ['email' => ['string']]);
+        if ($typeErrors !== []) {
+            $this->error('Validation failed.', 422, ['errors' => $typeErrors]);
+        }
         $email = trim((string) $request->input('email', ''));
 
         $errors = Validator::validate(
             ['email' => $email],
-            ['email' => ['required', 'email']]
+            ['email' => ['required', 'email', ['max_chars', 150]]]
         );
 
         if ($errors !== []) {
@@ -80,6 +84,7 @@ final class NewsletterController extends Controller
      */
     public function verify(Request $request): never
     {
+        $this->validateStringFields($request, ['email', 'token'], true);
         $email = trim((string) $request->query('email', ''));
         $token = (string) $request->query('token', '');
 
@@ -116,6 +121,7 @@ final class NewsletterController extends Controller
      */
     public function unsubscribe(Request $request): never
     {
+        $this->validateStringFields($request, ['email', 'token']);
         $email = trim((string) $request->input('email', ''));
         $token = (string) $request->input('token', '');
 

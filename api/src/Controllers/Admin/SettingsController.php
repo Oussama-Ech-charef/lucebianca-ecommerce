@@ -38,7 +38,9 @@ final class SettingsController extends Controller
         'store_address',
         'whatsapp_number',
         'shipping_cost',
+        'shipping_cities',
         'free_shipping_threshold',
+        'size_guide',
         'payment_cod_enabled',
         'payment_whatsapp_enabled',
         'payment_card_enabled',
@@ -60,7 +62,9 @@ final class SettingsController extends Controller
         'store_address',
         'whatsapp_number',
         'shipping_cost',
+        'shipping_cities',
         'free_shipping_threshold',
+        'size_guide',
         'payment_cod_enabled',
         'payment_whatsapp_enabled',
         'payment_card_enabled',
@@ -220,6 +224,11 @@ final class SettingsController extends Controller
         }
 
         switch ($key) {
+            case 'shipping_cities':
+                try { \App\Services\CityShipping::parse($value); return null; }
+                catch (\App\Core\ValidationException $e) { return $e->errors()['shipping_cities']; }
+            case 'size_guide':
+                return \App\Services\SizeGuide::validate($value);
             case 'store_name':
                 if (mb_strlen($value) < 2 || mb_strlen($value) > 100) {
                     return 'Store name must be 2-100 characters.';
@@ -254,13 +263,6 @@ final class SettingsController extends Controller
                 $num = (float) $value;
                 if ($num < 0 || $num > 99999) {
                     return 'Must be between 0 and 99999.';
-                }
-                // Cross-field: threshold should be >= cost if both set
-                if ($key === 'free_shipping_threshold' && isset($all['shipping_cost']) && $all['shipping_cost'] !== '') {
-                    $cost = (float) $all['shipping_cost'];
-                    if ($num > 0 && $num < $cost) {
-                        return 'Free-shipping threshold must be >= shipping cost.';
-                    }
                 }
                 break;
             default:

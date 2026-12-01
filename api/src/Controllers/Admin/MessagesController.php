@@ -53,7 +53,9 @@ final class MessagesController extends Controller
     public function markRead(Request $request, array $params): never
     {
         $id = (int) ($params['id'] ?? 0);
-        $this->messages->markAsRead($id);
+        if (!$this->messages->markAsRead($id)) {
+            $this->error('Message not found.', 404);
+        }
         $this->json(['message' => 'Message marked as read.']);
     }
 

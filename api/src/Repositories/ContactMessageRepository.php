@@ -76,7 +76,7 @@ final class ContactMessageRepository extends Repository
     /**
      * Mark a message as read.
      */
-    public function markAsRead(int $id): void
+    public function markAsRead(int $id): bool
     {
         $stmt = $this->db->prepare("
             UPDATE contact_messages
@@ -85,6 +85,13 @@ final class ContactMessageRepository extends Repository
         ");
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
         $stmt->execute();
+        if ($stmt->rowCount() > 0) {
+            return true;
+        }
+        $exists = $this->db->prepare('SELECT 1 FROM contact_messages WHERE id = :id LIMIT 1');
+        $exists->bindValue(':id', $id, \PDO::PARAM_INT);
+        $exists->execute();
+        return $exists->fetchColumn() !== false;
     }
 
     /**

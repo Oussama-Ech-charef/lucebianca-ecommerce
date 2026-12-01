@@ -23,14 +23,30 @@ use App\Core\Env;
  *                     onboarding@resend.dev sender; it must be replaced with
  *                     a verified lucebianca.co address before launch.
  *
- * Failures throw \RuntimeException so the caller decides how to degrade:
- * AuthService treats the verification email as best-effort (a failed send
- * never fails registration). Order emails are best-effort too — failed sends
- * are logged but don't block order placement.
+ * Failures throw EmailDeliveryException (a RuntimeException) so the caller
+ * decides how to degrade: AuthService treats the verification email as
+ * best-effort (a failed send never fails registration). Checkout and reset
+ * messages are persisted as outbox intent; the CLI worker calls this service
+ * and classifies retryable vs permanent failures. Shipping updates remain
+ * best-effort after the admin action.
  */
 final class EmailService
 {
     private const RESEND_URL = 'https://api.resend.com/emails';
+
+    /** @var (callable(array{url: string, headers: list<string>, content: string}): array{status: int, body: string|false})|null */
+    private $httpTransport;
+
+    /**
+     * @param callable|null $httpTransport Test seam. Production uses the real
+     *        Resend HTTP request when this is null. The callable receives the
+     *        fully built request (URL, headers, JSON body) and returns the
+     *        status plus raw body, exactly like the real transport.
+     */
+    public function __construct(?callable $httpTransport = null)
+    {
+        $this->httpTransport = $httpTransport;
+    }
 
     /**
      * Sends a verification email to a newly registered customer.
@@ -41,12 +57,13 @@ final class EmailService
      *
      * @throws \RuntimeException When Resend is unreachable or rejects the send.
      */
-    public function sendVerificationEmail(string $to, string $name, string $verificationLink): void
+    public function sendVerificationEmail(string $to, string $name, string $verificationLink, ?string $idempotencyKey = null): void
     {
         $this->send(
             $to,
             'Confirm your Luce Bianca account',
-            $this->verificationHtml($name, $verificationLink)
+            $this->verificationHtml($name, $verificationLink),
+            $idempotencyKey
         );
     }
 
@@ -55,7 +72,7 @@ final class EmailService
      *
      * @throws \RuntimeException When Resend is unreachable or rejects the send.
      */
-    public function sendPasswordResetEmail(string $to, string $name, string $resetLink): void
+    public function sendPasswordResetEmail(string $to, string $name, string $resetLink, ?string $idempotencyKey = null): void
     {
         $safeName = htmlspecialchars($name, ENT_QUOTES, 'UTF-8');
         $safeLink = htmlspecialchars($resetLink, ENT_QUOTES, 'UTF-8');
@@ -76,7 +93,7 @@ final class EmailService
 </body>
 </html>
 HTML;
-        $this->send($to, 'Reset your Luce Bianca password', $html);
+        $this->send($to, 'Reset your Luce Bianca password', $html, $idempotencyKey);
     }
 
     /**
@@ -115,12 +132,13 @@ HTML;
      *
      * @throws \RuntimeException When Resend is unreachable or rejects the send.
      */
-    public function sendOrderConfirmation(string $to, string $customerName, array $orderData): void
+    public function sendOrderConfirmation(string $to, string $customerName, array $orderData, ?string $idempotencyKey = null): void
     {
         $this->send(
             $to,
             'Order Confirmation #' . $orderData['id'] . ' - Luce Bianca',
-            $this->orderConfirmationHtml($customerName, $orderData)
+            $this->orderConfirmationHtml($customerName, $orderData),
+            $idempotencyKey
         );
     }
 
@@ -159,26 +177,62 @@ HTML;
      *
      * @throws \RuntimeException When Resend is unreachable or rejects the send.
      */
-    public function sendAdminNotification(string $to, string $subject, string $message): void
+    public function sendAdminNotification(string $to, string $subject, string $message, ?string $idempotencyKey = null): void
     {
-        $this->send($to, $subject, $this->adminNotificationHtml($subject, $message));
+        $this->send($to, $subject, $this->adminNotificationHtml($subject, $message), $idempotencyKey);
+    }
+
+    /**
+     * Sends one aggregated low-stock notification for an order.
+     *
+     * @param array<int, array{product_name: string, size: string, color: string, stock: int}> $lines
+     */
+    public function sendLowStockSummary(string $to, int $orderId, array $lines, ?string $idempotencyKey = null): void
+    {
+        $count = count($lines);
+        $subject = "Low Stock Alert - Order #{$orderId}";
+        $message = ($count === 1 ? 'Stock is running low for:' : "Stock is running low for {$count} variants after order #{$orderId}:")
+            . "\n\n";
+        foreach ($lines as $line) {
+            $message .= 'Product: ' . $line['product_name'] . "\n"
+                . 'Size: ' . $line['size'] . "\n"
+                . 'Color: ' . $line['color'] . "\n"
+                . 'Remaining: ' . $line['stock'] . " units\n\n";
+        }
+        $message .= 'Please restock soon to avoid running out.';
+
+        $this->send($to, $subject, $this->adminNotificationHtml($subject, $message), $idempotencyKey);
     }
 
     /**
      * Sends a transactional email through Resend.
      *
-     * @param string $to      Recipient email address.
-     * @param string $subject Email subject line.
-     * @param string $html    HTML body.
+     * @param string      $to             Recipient email address.
+     * @param string      $subject        Email subject line.
+     * @param string      $html           HTML body.
+     * @param string|null $idempotencyKey Stable key for provider-side retry
+     *                                    deduplication (Resend keeps it 24 h).
      *
-     * @throws \RuntimeException When Resend is unreachable or rejects the send.
+     * @throws EmailDeliveryException When Resend is unreachable or rejects the send.
      */
-    public function send(string $to, string $subject, string $html): void
+    public function send(string $to, string $subject, string $html, ?string $idempotencyKey = null): void
     {
         $apiKey = (string) Env::get('RESEND_API_KEY', '');
 
-        if ($apiKey === '') {
-            throw new \RuntimeException('RESEND_API_KEY is not configured.');
+        // The injected transport is an explicit test seam: callers that provide
+        // it own the provider interaction, so a real API key is not required.
+        // Production always leaves it null and must fail closed without a key.
+        if ($this->httpTransport === null && $apiKey === '') {
+            throw new EmailDeliveryException(
+                'provider_not_configured',
+                false,
+                false,
+                'RESEND_API_KEY is not configured.'
+            );
+        }
+
+        if ($idempotencyKey !== null && preg_match('/^[A-Za-z0-9_]{1,256}$/D', $idempotencyKey) !== 1) {
+            throw new \InvalidArgumentException('Invalid email idempotency key.');
         }
 
         $payload = json_encode([
@@ -189,35 +243,76 @@ HTML;
         ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         if ($payload === false) {
-            throw new \RuntimeException('Could not encode the email payload.');
+            throw new EmailDeliveryException('payload_encode_failed', false, false, 'Could not encode the email payload.');
         }
 
-        $context = stream_context_create([
-            'http' => [
-                'method'        => 'POST',
-                'timeout'       => 15,
-                'ignore_errors' => true,
-                'header'        => "Authorization: Bearer $apiKey\r\nContent-Type: application/json\r\nAccept: application/json",
-                'content'       => $payload,
-            ],
-        ]);
+        $headers = [
+            "Authorization: Bearer $apiKey",
+            'Content-Type: application/json',
+            'Accept: application/json',
+        ];
+        if ($idempotencyKey !== null) {
+            $headers[] = 'Idempotency-Key: ' . $idempotencyKey;
+        }
 
-        $body = @file_get_contents(self::RESEND_URL, false, $context);
-
+        $request = ['url' => self::RESEND_URL, 'headers' => $headers, 'content' => $payload];
         $status = 0;
-        foreach ($http_response_header ?? [] as $line) {
-            if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $line, $m) === 1) {
-                $status = (int) $m[1];
+        $body = false;
+        if ($this->httpTransport !== null) {
+            $response = ($this->httpTransport)($request);
+            if (!is_array($response) || !array_key_exists('status', $response)) {
+                throw new \RuntimeException('Email transport returned an invalid response.');
+            }
+            $status = (int) $response['status'];
+            $body = $response['body'] ?? false;
+        } else {
+            $context = stream_context_create([
+                'http' => [
+                    'method'        => 'POST',
+                    'timeout'       => 15,
+                    'ignore_errors' => true,
+                    'header'        => implode("\r\n", $headers),
+                    'content'       => $payload,
+                ],
+            ]);
+
+            $body = @file_get_contents(self::RESEND_URL, false, $context);
+
+            foreach ($http_response_header ?? [] as $line) {
+                if (preg_match('/^HTTP\/\S+\s+(\d{3})/', $line, $m) === 1) {
+                    $status = (int) $m[1];
+                }
             }
         }
 
-        if ($body === false || $status >= 500) {
-            throw new \RuntimeException('Email service is unreachable.');
+        if ($status >= 200 && $status < 300) {
+            return;
         }
-
+        if ($status === 0 || $body === false) {
+            throw new EmailDeliveryException('transport_unavailable', true, true, 'Email service is unreachable.');
+        }
+        if ($status === 408 || $status === 429) {
+            throw new EmailDeliveryException('provider_throttled', true, false, 'Email service is temporarily unavailable.');
+        }
+        if ($status >= 500) {
+            // The provider may have accepted the message before failing; the
+            // stable idempotency key makes a retry safe within its 24 h window.
+            throw new EmailDeliveryException('provider_unavailable', true, true, 'Email service is unavailable.');
+        }
+        if ($status === 409) {
+            // Resend documents two 409 shapes: a permanent payload/key
+            // mismatch and `concurrent_idempotent_requests`, which is safe to
+            // retry. Retrying is the safer default for at-least-once delivery;
+            // a genuinely mismatched request reaches the attempt ceiling.
+            throw new EmailDeliveryException('idempotency_conflict', true, false, 'Email service reported an idempotency conflict.');
+        }
+        if ($status === 401 || $status === 403) {
+            throw new EmailDeliveryException('provider_auth', false, false, 'Email service credentials were rejected.');
+        }
         if ($status >= 400) {
-            throw new \RuntimeException('Email service rejected the message.');
+            throw new EmailDeliveryException('provider_rejected', false, false, 'Email service rejected the message.');
         }
+        throw new EmailDeliveryException('unexpected_status', true, false, 'Email service returned an unexpected response.');
     }
 
     /**
