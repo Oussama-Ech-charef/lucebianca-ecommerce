@@ -2,13 +2,12 @@
 
 import Image from "next/image";
 import { useState } from "react";
-import { Navigation, Pagination } from "swiper/modules";
+import { Autoplay, Pagination } from "swiper/modules";
 import { Swiper, SwiperSlide } from "swiper/react";
 
 import type { ProductImage } from "@/lib/types";
 
 import "swiper/css";
-import "swiper/css/navigation";
 import "swiper/css/pagination";
 
 /**
@@ -49,10 +48,11 @@ export default function Gallery({ images }: { images: ProductImage[] }) {
 
   return (
     <Swiper
-      modules={[Navigation, Pagination]}
-      navigation
+      modules={[Autoplay, Pagination]}
+      autoplay={{ delay: 3000, disableOnInteraction: false, pauseOnMouseEnter: true }}
       pagination={{ clickable: true }}
-      className="aspect-square w-full overflow-hidden rounded-xl"
+      grabCursor
+      className="aspect-square w-full overflow-hidden rounded-xl [&_.swiper-pagination-bullet]:bg-neutral-400/70 [&_.swiper-pagination-bullet-active]:!bg-neutral-900"
       loop
     >
       {images.map((image) => (
