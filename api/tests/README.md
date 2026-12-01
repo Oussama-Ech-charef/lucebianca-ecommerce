@@ -7,7 +7,12 @@ installed in this project). Two runners:
 
 ```bash
 php api/tests/run-unit-tests.php
+php api/tests/env-precedence-unit.php
 ```
+
+Set `LB_UNIT_OUTPUT_ROOT` to an isolated directory to keep the unit runner's
+logs and reports separate from the normal `api/storage` paths. Temporary
+fixtures follow the process temporary-directory configuration.
 
 Covers the pure core pieces: `Validator` rules, `CsrfProtection`
 (generate/validate/tamper/expiry), `Auth` JWT roundtrip + tampered/expired/
@@ -45,8 +50,8 @@ php api/tests/run-api-tests.php
 
 Boots the real API on a random local port (`127.0.0.1`) against an
 isolated MySQL database `lucebianca_test`, rebuilt from the current
-`database/schema.sql` snapshot (19 tables, deterministic, includes `015`
-`lookup_token`, the `021` order coupon columns/index/FK, and drift repairs) on
+`database/schema.sql` snapshot (23 tables, including migrations through `027`
+in the current snapshot) on
 every run. The developer database is never touched: the runner accepts only
 `lucebianca_test` or a name with the `lucebianca_test_` prefix, then rewrites
 the snapshot's hard-coded `USE lucebianca;` / `CREATE DATABASE` directives in
@@ -54,7 +59,7 @@ memory. It hard-fails if a future snapshot introduces any other production-DB
 reference, and aborts before booting if the 021 coupon columns, index, or
 `ON DELETE SET NULL` FK are missing.
 
-Migration files `001…021` are **not replayed** against this database because the
+Migration files `001…027` are **not replayed as a chain** against this database because the
 snapshot already contains their final effects (010 has a known duplicate-column
 conflict after 008; 014/015 are `UNTESTED` with `INFORMATION_SCHEMA+PREPARE`);
 see `database/migrations/README.md` two-path docs. `MigrationRunner` itself is
@@ -69,8 +74,9 @@ variables if needed: `LB_TEST_DB_HOST`, `LB_TEST_DB_PORT`,
 
 Requires the `pdo_mysql` extension (already required by composer.json) and a
 user that may create/drop databases. The runner drops and recreates its named
-test database, so never point it at a production database. No Composer packages, browser,
-or external service is involved.
+test database, so never point it at a production database. Composer dependencies
+are needed for invoice rendering. The API harness does not contact a real
+browser or external provider.
 
 ### Suites
 
@@ -113,7 +119,6 @@ or external service is involved.
 - Card-gateway tests use throwaway CMI secrets (`test-*`, test database
   only) to craft correctly-signed callbacks — no production credentials,
   no real gateway traffic.
-- Frontend browser E2E is not automated in this repo (no Playwright config or
-  bundled browser binaries; ad-hoc checks can drive an installed system
-  browser through `playwright-core`); past storefront QA was manual
-  per-phase — see docs/decisions/.
+- Frontend browser regression scripts use `playwright-core`, an installed
+  Chromium browser and synthetic APIs; see `frontend/tests/`. Their existence
+  does not establish that a remote CI run or production verification passed.

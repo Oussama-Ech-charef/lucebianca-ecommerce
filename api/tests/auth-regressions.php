@@ -102,7 +102,7 @@ $authBeforeReset = $authService->login($authEpochEmail, $authPassword);
 $authLegacyJwt = Auth::issue($authEpochId);
 $authSafeCheck((int) Auth::verifyCustomer($authLegacyJwt)['sub'] === $authEpochId, 'Legacy customer JWT remains valid before any credential change');
 $authResetToken = bin2hex(random_bytes(32));
-$authUsers->setPasswordReset($authEpochId, hash('sha256', $authResetToken), date('Y-m-d H:i:s', time() + 3600));
+$authUsers->setPasswordReset($authEpochId, hash('sha256', $authResetToken), date('Y-m-d H:i:s', time() + 3600), date('Y-m-d H:i:s'));
 $authLookup = bin2hex(random_bytes(32));
 $authOrderInsert = $pdo->prepare(
     "INSERT INTO orders (user_id, status, total_amount, subtotal_amount, shipping_cost, shipping_address, city, postal_code, customer_name, phone, email, lookup_token, payment_method, payment_status)

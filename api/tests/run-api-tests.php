@@ -11,8 +11,8 @@
  *     api/.env is never read and the developer database is never touched —
  *     DB credentials are copied from api/.env only as *connection defaults*,
  *     overridable via LB_TEST_DB_HOST / _PORT / _USER / _PASS / _NAME.
- *  2. Recreates the test schema from database/schema.sql snapshot (19 tables,
- *     deterministic, includes lookup_token and drift repairs). The snapshot
+ *  2. Recreates the test schema from database/schema.sql snapshot (the
+ *     deterministic current schema, including 026). The snapshot
  *     hard-codes `USE lucebianca;` / `CREATE DATABASE` — the runner rewrites
  *     that exact token to the test database name in memory before executing,
  *     so imports can never land in the development database. Migrations
@@ -349,9 +349,8 @@ $sql = (string) file_get_contents($schemaFile);
 // Redirect the hard-coded USE/CREATE DATABASE statements to the test DB.
 // Anything not matching these two exact directive forms fails loudly so
 // a future migration can never silently touch the development database.
-// Snapshot is the deterministic source (19 tables, includes 015); migrations
-// 001→015 are not executed here because 010 has a duplicate-column conflict
-// after 008 and 014/015 are UNTESTED with INFORMATION_SCHEMA+PREPARE.
+// Snapshot is the deterministic source (includes migration 026); migrations
+// 001→020 are not executed here because the snapshot already contains them.
 $transformed = preg_replace(
     '/(CREATE DATABASE IF NOT EXISTS\s+|USE\s+)lucebianca\b/',
     '${1}' . $dbName,
@@ -375,7 +374,10 @@ do {
     }
 } while ($statement->nextRowset());
 $statement->closeCursor();
-echo "Schema ready (snapshot: database/schema.sql, 19 tables)\n";
+$snapshotTableCount = (int) $adminPdo->query(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()"
+)->fetchColumn();
+echo "Schema ready (snapshot: database/schema.sql, {$snapshotTableCount} tables)\n";
 
 // The integration suite must exercise the CURRENT schema contract, including
 // migration 021. Fail before booting the server if the snapshot regresses.
@@ -410,6 +412,28 @@ if ($couponColumnCount !== 3 || $couponIndexCount < 1 || $couponFkCount !== 1) {
 }
 echo "Schema includes migration 021 coupon columns, index and ON DELETE SET NULL FK\n";
 
+$outboxTableCount = $schemaCount(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'notification_outbox'",
+    [$dbName]
+);
+$resetAnchorCount = $schemaCount(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_reset_issued_at'",
+    [$dbName]
+);
+$outboxDedupeIndexCount = $schemaCount(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'notification_outbox'
+        AND INDEX_NAME = 'uq_notification_outbox_dedupe' AND NON_UNIQUE = 0",
+    [$dbName]
+);
+if ($outboxTableCount !== 1 || $resetAnchorCount !== 1 || $outboxDedupeIndexCount < 1) {
+    fwrite(STDERR, "Test schema is missing migration 026 outbox/reset cooldown objects.\n");
+    exit(1);
+}
+echo "Schema includes migration 026 notification outbox and reset cooldown anchor\n";
+
 // --- 4. Seed minimal deterministic data ----------------------------------
 $pdo = new PDO(
     "mysql:host={$dbHost};port={$dbPort};dbname={$dbName};charset=utf8mb4",
@@ -426,6 +450,9 @@ $pdo->exec(
      VALUES (1, 'M', 'Black', 'TEST-TEE-M-BLK', NULL, 5)"
 );
 $pdo->exec("INSERT INTO settings (setting_key, setting_value) VALUES ('whatsapp_number', '212699999999')");
+$pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)')->execute([
+    'shipping_cities', json_encode(array_map(static fn ($city) => ['city' => $city, 'cost' => '0.00'], ['Casablanca', 'Casa', 'Test city']), JSON_THROW_ON_ERROR)
+]);
 
 // Offline-seeded admin (same path as scripts/create-admin.php) so the admin
 // auth + settings + category suites can exercise role-'admin' endpoints.
@@ -488,6 +515,13 @@ register_shutdown_function(static function () use ($server, $serverStdout, $serv
 
 function httpRequest(string $method, string $path, ?array $body = null, array $headers = [], bool $exactCheckout = false): array
 {
+    // Legacy fixtures change one flat price; map it to their synthetic cities.
+    if (!$exactCheckout && strtoupper($method) === 'PUT' && parse_url($path, PHP_URL_PATH) === '/api/admin/settings'
+        && $body !== null && isset($body['shipping_cost'])) {
+        $body['shipping_cities'] = json_encode(array_map(static fn ($city) => ['city' => $city, 'cost' => (string) $body['shipping_cost']], ['Casablanca', 'Casa', 'Test city']), JSON_THROW_ON_ERROR);
+    }
+    if (!$exactCheckout && strtoupper($method) === 'POST' && in_array(parse_url($path, PHP_URL_PATH), ['/api/cart', '/api/coupons/validate'], true)
+        && $body !== null && !array_key_exists('city', $body)) $body['city'] = 'Casablanca';
     // Older suites exercise independent order rules. Supply the reviewed
     // checkout contract in this test client; exact contract tests opt out.
     // The production API has no test header or validation bypass.
@@ -506,6 +540,7 @@ function httpRequest(string $method, string $path, ?array $body = null, array $h
             [, , $cart] = httpRequest('POST', '/api/cart', [
                 'items' => $body['items'] ?? [],
                 'coupon_code' => $body['coupon_code'] ?? null,
+                'city' => $body['city'] ?? 'Casablanca',
             ], $headers, true);
             // Invalid customer/cart/coupon tests still need a syntactically
             // valid quote so their original validation branch is exercised.
@@ -609,8 +644,8 @@ check($status === 403 && isset($body['error']), 'newsletter without CSRF token -
 $csrf = $csrfBody['csrf_token'] ?? '';
 check($csrf !== '', 'csrf-token endpoint returns a token');
 
-// Rate-limit budget note: /api/newsletter/subscribe shares the contact bucket
-// (3 per 10 min); exactly three requests below pass the CSRF layer by design.
+// The newsletter has its own 3-per-10-minute bucket; exactly three requests
+// below pass the CSRF layer by design.
 [$status, , $body] = httpRequest('POST', '/api/newsletter/subscribe', ['email' => 'reader@example.com'], ['X-CSRF-Token' => $csrf]);
 check($status === 201 && ($body['data']['subscribed'] ?? false) === true, 'newsletter subscribe -> 201 subscribed=true');
 
@@ -718,6 +753,17 @@ check(
 
 [$status, ] = httpRequest('POST', '/api/products/test-tee/reviews', ['rating' => 9], $bearer + $csrfRev);
 check($status === 422, 'review rating out of range -> 422');
+
+// Fractional and non-integer input must never be coerced into a stored rating.
+$reviewCountBeforeInvalidRatings = (int) $pdo->query('SELECT COUNT(*) FROM reviews')->fetchColumn();
+foreach ([4.9, '4.9', true, ['4']] as $invalidRating) {
+    [$status] = httpRequest('POST', '/api/products/test-tee/reviews', ['rating' => $invalidRating], $bearer + $csrfRev);
+    check($status === 422, 'review rejects fractional or non-integer rating -> 422');
+}
+check(
+    (int) $pdo->query('SELECT COUNT(*) FROM reviews')->fetchColumn() === $reviewCountBeforeInvalidRatings,
+    'invalid ratings do not create reviews'
+);
 
 [$status] = httpRequest('POST', '/api/products/test-tee/reviews', ['rating' => 4], $bearer);
 check($status === 403, 'review without CSRF -> 403');
@@ -1108,8 +1154,8 @@ check($status === 400, 'reset-password garbage token -> 400');
 check($status === 422, 'reset-password empty/short -> 422');
 
 // --- Newsletter subscribe email + signed unsubscribe ------------------------
- // The subscribe endpoint shares the contact rate-limit bucket (3/10 min per
- // IP); earlier suites already spent it. Clear the isolated test bucket so
+ // Earlier suites spent the newsletter bucket (3/10 min per IP). Clear the
+ // isolated test buckets so
  // these assertions test newsletter logic, not rate limiting.
 foreach (glob($rateLimitDir . '/*.json') ?: [] as $f) {
     @unlink($f);
@@ -1630,6 +1676,81 @@ $adminPdo->exec('DROP DATABASE IF EXISTS `' . $dbName . '_migrate_coupon021`');
 @unlink($migration021Dir . '/021_add_orders_coupon_fields.sql');
 @rmdir($migration021Dir);
 
+// --- Migration 026 isolated apply (scratch test DB only) -------------------
+// exercises the outbox/reset-cooldown migration against a pre-026 schema and
+// verifies both idempotent guards, then compares the result to the snapshot.
+$scratch026 = $mkScratchDb('migrate_notification026');
+$scratch026->exec(
+    'CREATE TABLE users (
+        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+        email VARCHAR(191) NOT NULL,
+        password_reset_hash CHAR(64) NULL,
+        password_reset_expires_at DATETIME NULL
+     ) ENGINE=InnoDB'
+);
+$scratch026->exec("INSERT INTO users (email) VALUES ('migration-026@example.test')");
+$migration026Dir = sys_get_temp_dir() . '/lb-migrate-026-' . getmypid() . '-' . bin2hex(random_bytes(3));
+mkdir($migration026Dir, 0777, true);
+copy($repoRoot . '/database/migrations/026_create_notification_outbox.sql', $migration026Dir . '/026_create_notification_outbox.sql');
+$runner026 = new App\Core\MigrationRunner($scratch026, $migration026Dir);
+$pending026 = array_column($runner026->pending(), 'name');
+check($pending026 === ['026_create_notification_outbox.sql'], 'migration 026 is pending on a pre-026 scratch schema');
+check($runner026->migrate() === ['026_create_notification_outbox.sql'], 'migration 026 applies cleanly to a pre-026 scratch schema');
+$column026 = (int) $scratch026->query(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_reset_issued_at'"
+)->fetchColumn();
+check($column026 === 1, 'migration 026 adds the reset cooldown anchor');
+$preserved026 = $scratch026->query('SELECT email, password_reset_issued_at FROM users WHERE id = 1')->fetch(PDO::FETCH_ASSOC);
+check(is_array($preserved026) && $preserved026['email'] === 'migration-026@example.test'
+    && $preserved026['password_reset_issued_at'] === null,
+    'migration 026 preserves existing accounts with a null cooldown');
+$outboxColumns026 = (int) $scratch026->query(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification_outbox'"
+)->fetchColumn();
+check($outboxColumns026 === 16, 'migration 026 creates the full outbox table');
+$outboxIndexes026 = $scratch026->query(
+    "SELECT DISTINCT INDEX_NAME FROM INFORMATION_SCHEMA.STATISTICS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification_outbox'"
+)->fetchAll(PDO::FETCH_COLUMN);
+sort($outboxIndexes026);
+check($outboxIndexes026 === [
+    'PRIMARY',
+    'idx_notification_outbox_aggregate',
+    'idx_notification_outbox_due',
+    'idx_notification_outbox_lease',
+    'idx_notification_outbox_retention',
+    'uq_notification_outbox_dedupe',
+], 'migration 026 creates the dedupe, due, lease, aggregate and retention indexes');
+// Re-run every executable statement directly, not just the runner's record:
+// the guards must tolerate a second apply even when migration history is lost.
+$migration026Sql = (string) file_get_contents($repoRoot . '/database/migrations/026_create_notification_outbox.sql');
+for ($attempt = 0; $attempt < 2; $attempt++) {
+    foreach (App\Core\MigrationRunner::executableStatements($migration026Sql) as $sql) {
+        $result = $scratch026->query($sql);
+        if ($result instanceof PDOStatement) {
+            $result->closeCursor();
+        }
+    }
+}
+check($runner026->migrate() === [] && $runner026->pending() === [], 'migration 026 is idempotent (runner re-run is a no-op)');
+$outboxColumnsAfter026 = (int) $scratch026->query(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification_outbox'"
+)->fetchColumn();
+check($outboxColumnsAfter026 === 16, 'migration 026 direct re-apply leaves one outbox definition');
+// Snapshot parity: schema.sql must describe the same outbox shape as 026.
+$snapshotOutboxColumns = (int) $pdo->query(
+    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification_outbox'"
+)->fetchColumn();
+check($snapshotOutboxColumns === $outboxColumns026,
+    'schema.sql outbox column count matches migration 026');
+$adminPdo->exec('DROP DATABASE IF EXISTS `' . $dbName . '_migrate_notification026`');
+@unlink($migration026Dir . '/026_create_notification_outbox.sql');
+@rmdir($migration026Dir);
+
 // --- Live search (public /api/products?search=) ----------------------------
 // Each run uses a random token so the (persistent) product-list cache can
 // never serve a stale fixture from an earlier run. The token appears in the
@@ -1690,6 +1811,25 @@ check(
     $status === 200 && (int) ($literalWildcard['meta']['total'] ?? -1) === 0,
     'search treats % as a literal character (no SQL wildcard)'
 );
+
+// Warm a category-filtered listing before rename/delete, then verify that
+// the next reads do not serve its previous local cache entry.
+$oldSearchSlug = (string) ($searchCategory['data']['slug'] ?? '');
+$newSearchSlug = 'renamed-' . strtolower($searchToken);
+$oldCategoryUrl = '/api/products?per_page=50&category=' . rawurlencode($oldSearchSlug);
+$newCategoryUrl = '/api/products?per_page=50&category=' . rawurlencode($newSearchSlug);
+[$status, , $warmCategory] = httpRequest('GET', $oldCategoryUrl);
+check($status === 200 && in_array($searchProductId, $searchIds($warmCategory), true), 'category cache fixture is warm');
+[$status] = httpRequest('PUT', "/api/admin/categories/{$searchCategoryId}", ['slug' => $newSearchSlug], $adminToken + $csrfSearchH);
+check($status === 200, 'category cache fixture renamed');
+[$status, , $oldAfterRename] = httpRequest('GET', $oldCategoryUrl);
+check($status === 200 && !in_array($searchProductId, $searchIds($oldAfterRename), true), 'old category filter is invalidated after rename');
+[$status, , $newAfterRename] = httpRequest('GET', $newCategoryUrl);
+check($status === 200 && in_array($searchProductId, $searchIds($newAfterRename), true), 'renamed category filter returns the product');
+[$status] = httpRequest('DELETE', "/api/admin/categories/{$searchCategoryId}", null, $adminToken + $csrfSearchH);
+check($status === 204, 'category cache fixture deleted');
+[$status, , $newAfterDelete] = httpRequest('GET', $newCategoryUrl);
+check($status === 200 && !in_array($searchProductId, $searchIds($newAfterDelete), true), 'category filter is invalidated after deletion');
 
 // --- Coupons: admin CRUD, public preview, order persistence ----------------
 $resetCouponFixtureBudget();
@@ -2433,6 +2573,8 @@ require __DIR__ . '/order-experience-regressions.php';
 require __DIR__ . '/snapshot-regressions.php';
 require __DIR__ . '/customer-admin-regressions.php';
 require __DIR__ . '/catalog-admin-regressions.php';
+require __DIR__ . '/invoice-regressions.php';
+require __DIR__ . '/notification-outbox-regressions.php';
 
 // --- Teardown & summary ---------------------------------------------------
 proc_terminate($server);

@@ -88,10 +88,14 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
         return $key;
     };
     $setSetting = static function (string $key, string $value) use ($pdo): void {
+        if ($key === 'shipping_cost') {
+            $key = 'shipping_cities';
+            $value = json_encode([['city' => 'Test city', 'cost' => $value]], JSON_THROW_ON_ERROR);
+        }
         $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)')->execute([$key, $value]);
     };
     $originalSettings = [];
-    foreach (['shipping_cost', 'free_shipping_threshold', 'payment_cod_enabled', 'payment_whatsapp_enabled'] as $key) {
+    foreach (['shipping_cities', 'free_shipping_threshold', 'payment_cod_enabled', 'payment_whatsapp_enabled'] as $key) {
         $query = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key = ?');
         $query->execute([$key]);
         $originalSettings[$key] = $query->fetch(PDO::FETCH_ASSOC);
@@ -120,7 +124,7 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
         return ['variant' => $variantId, 'body' => $body];
     };
     $quote = static function (array $body) use ($request, $csrfHeaders): array {
-        [$status, , $response] = $request('POST', '/api/cart', ['items' => $body['items'], 'coupon_code' => $body['coupon_code'] ?? null], $csrfHeaders);
+        [$status, , $response] = $request('POST', '/api/cart', ['items' => $body['items'], 'coupon_code' => $body['coupon_code'] ?? null, 'city' => $body['city']], $csrfHeaders);
         check($status === 200 && ($response['data']['valid'] ?? false) === true && is_array($response['data']['quote'] ?? null),
             'checkout fixture obtains an authoritative review quote');
         if ($status !== 200 || !is_array($response['data']['quote'] ?? null)) {

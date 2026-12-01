@@ -19,6 +19,18 @@ declare(strict_types=1);
 
 require __DIR__ . '/../src/autoload.php';
 
+// Optional isolated output root keeps test logs/reports away from an active
+// development instance. The ordinary paths remain the default for existing
+// callers and CI.
+$unitOutputRoot = getenv('LB_UNIT_OUTPUT_ROOT');
+if (is_string($unitOutputRoot) && $unitOutputRoot !== '') {
+    $unitLogDirectory = rtrim($unitOutputRoot, '/\\') . '/logs';
+    (new ReflectionClass(\App\Core\ErrorLogger::class))->getProperty('directory')->setValue(null, $unitLogDirectory);
+} else {
+    $unitOutputRoot = null;
+    $unitLogDirectory = __DIR__ . '/../storage/logs';
+}
+
 use App\Core\Auth;
 use App\Core\CsrfProtection;
 use App\Core\Env;
@@ -89,7 +101,9 @@ function sanitizeReportString(string $value): string
 function writeTestReport(): void
 {
     try {
-        $dir = __DIR__ . '/../storage/test-reports';
+        $dir = $GLOBALS['unitOutputRoot'] !== null
+            ? rtrim($GLOBALS['unitOutputRoot'], '/\\') . '/reports'
+            : __DIR__ . '/../storage/test-reports';
         if (!is_dir($dir)) {
             @mkdir($dir, 0755, true);
         }
@@ -268,7 +282,7 @@ $otherSecretJwt = (static function (): string {
 check(throws(fn () => Auth::verify($otherSecretJwt)), 'Auth: foreign-secret token rejected');
 
 // --- 4. ErrorLogger (structured JSON lines + redaction) ------------------
-$logFile = __DIR__ . '/../storage/logs/app-error.log';
+$logFile = $unitLogDirectory . '/app-error.log';
 $hadLogFile = is_file($logFile);
 $originalLength = $hadLogFile ? filesize($logFile) : 0;
 
@@ -478,7 +492,7 @@ check(
             'Migrate: secrets from the raw exception never reach the structured log'
         );
     } finally {
-        $dirProp->setValue(null, __DIR__ . '/../storage/logs');
+        $dirProp->setValue(null, $unitLogDirectory);
         foreach (glob($privDir . '/*') ?: [] as $f) {
             @unlink($f);
         }
@@ -928,6 +942,8 @@ try {
 
 // --- Summary -------------------------------------------------------------
 require __DIR__ . '/checkout-unit-regressions.php';
+require __DIR__ . '/invoice-unit-regressions.php';
+require __DIR__ . '/notification-unit-regressions.php';
 
 $total = $GLOBALS['passed'] + count($failures);
 echo "\nUnit tests: {$GLOBALS['passed']}/{$total} passed";

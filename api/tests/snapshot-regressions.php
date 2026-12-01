@@ -60,7 +60,7 @@ if (PHP_SAPI !== 'cli' || !defined('LB_API_TEST_RUNNER')) {
     };
     $purchase = static function (array $fixture) use ($orders, &$orderIds): App\Models\Order {
         $lines = [['variant_id' => $fixture['variant'], 'quantity' => 1]];
-        $quote = $orders->validateCart($lines)['quote'];
+        $quote = $orders->validateCart($lines, null, 'Test city')['quote'];
         $order = $orders->placeOrder('Snapshot buyer', '0699999998', 'snapshot-' . bin2hex(random_bytes(8)) . '@example.test',
             'Synthetic snapshot address', 'Test city', '00000', 'cod', $lines,
             null, null, 'snapshot-' . bin2hex(random_bytes(16)), $quote);

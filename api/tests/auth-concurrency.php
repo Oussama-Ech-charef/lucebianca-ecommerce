@@ -46,6 +46,8 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
                 $service->refresh((string) $input['token']);
             } elseif (($input['operation'] ?? '') === 'reset') {
                 $service->resetPassword((string) $input['token'], (string) $input['password']);
+            } elseif (($input['operation'] ?? '') === 'request_reset') {
+                $service->requestPasswordReset((string) $input['email']);
             } else {
                 throw new RuntimeException('Unsupported test operation.');
             }
@@ -265,6 +267,32 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
         $statement->execute([$resetUserId]);
         check((int) $statement->fetchColumn() === 0, 'concurrent reset revokes all prior refresh sessions');
 
+        // Two simultaneous "forgot password" requests must not replace each
+        // other's link or enqueue two messages. The user-row lock serializes
+        // them; the second sees the cooldown written by the first.
+        $requestUserId = $newUser('reset-request');
+        $statement = $pdo->prepare('SELECT email FROM users WHERE id = ?');
+        $statement->execute([$requestUserId]);
+        $requestEmail = (string) $statement->fetchColumn();
+        $results = $race($requestUserId, [
+            ['operation' => 'request_reset', 'email' => $requestEmail],
+            ['operation' => 'request_reset', 'email' => $requestEmail],
+        ], 'Concurrent password-reset request');
+        check(array_column($results, 'outcome') === ['accepted', 'accepted'],
+            'concurrent reset request keeps the public response generic');
+        check(!in_array(true, array_column($results, 'transaction_open'), true),
+            'concurrent reset request closes both transactions');
+        $statement = $pdo->prepare('SELECT COUNT(*) FROM notification_outbox WHERE aggregate_type = ? AND aggregate_id = ?');
+        $statement->execute(['user', $requestUserId]);
+        check((int) $statement->fetchColumn() === 1,
+            'concurrent reset request enqueues exactly one delivery intent');
+        $statement = $pdo->prepare('SELECT password_reset_hash, password_reset_issued_at FROM users WHERE id = ?');
+        $statement->execute([$requestUserId]);
+        $requestUser = $statement->fetch(PDO::FETCH_ASSOC);
+        check(is_array($requestUser) && $requestUser['password_reset_hash'] !== null
+            && $requestUser['password_reset_issued_at'] !== null,
+            'concurrent reset request issues one usable link with its cooldown anchor');
+
         $rollbackUser = $newUser('rollback');
         $rollbackToken = $seedRefresh($rollbackUser);
         $pdo->exec("CREATE TRIGGER `{$triggerName}` BEFORE INSERT ON refresh_tokens FOR EACH ROW BEGIN IF NEW.user_id = {$rollbackUser} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Auth fixture rejects successor'; END IF; END");
@@ -320,7 +348,9 @@ if (realpath((string) ($_SERVER['SCRIPT_FILENAME'] ?? '')) === __FILE__) {
             $pdo->exec("DROP DATABASE IF EXISTS `{$scratchName}`");
         }
         $delete = $pdo->prepare('DELETE FROM users WHERE id = ?');
+        $deleteOutbox = $pdo->prepare("DELETE FROM notification_outbox WHERE aggregate_type = 'user' AND aggregate_id = ?");
         foreach ($fixtureIds as $fixtureId) {
+            $deleteOutbox->execute([$fixtureId]);
             $delete->execute([$fixtureId]);
         }
     }
