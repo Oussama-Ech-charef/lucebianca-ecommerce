@@ -9,6 +9,7 @@ import {
   fetchProducts,
 } from "@/lib/storefront";
 import type { Paginated, ShopProduct } from "@/lib/types";
+import { paginationWindow } from "@/lib/pagination";
 import FilterPanel, { type CurrentFilters } from "./filter-panel";
 import ProductCard from "./product-card";
 
@@ -149,7 +150,7 @@ function Pagination({
 
   return (
     <nav
-      className="mt-12 flex items-center justify-center gap-2"
+      className="mt-12 flex flex-wrap items-center justify-center gap-2"
       aria-label="Pagination"
     >
       {page > 1 ? (
@@ -160,17 +161,16 @@ function Pagination({
           Previous
         </Link>
       ) : null}
-      {Array.from({ length: pages }, (_, index) => index + 1).map((number) => (
-        <Link
-          key={number}
-          href={hrefFor(number)}
+      {paginationWindow(page, pages).map((number, index) => number === "ellipsis" ? (
+        <span key={`gap-${index}`} aria-hidden="true" className="px-1 text-neutral-500">…</span>
+      ) : (
+        <Link key={number} href={hrefFor(number)} aria-label={`Page ${number}`}
           aria-current={number === page ? "page" : undefined}
           className={`rounded-md px-3 py-2 text-sm ${
             number === page
               ? "bg-neutral-900 text-white"
               : "border border-neutral-300 text-neutral-700 transition-colors hover:bg-neutral-100"
-          }`}
-        >
+          }`}>
           {number}
         </Link>
       ))}

@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 
 import { useCart } from "@/lib/cart-context";
 import { formatPrice } from "@/lib/storefront";
+import { effectiveSalePrice } from "@/lib/pricing";
 import type { Variant } from "@/lib/types";
 
 /**
@@ -64,8 +65,8 @@ export default function VariantSelector({
     [variants, size, color],
   );
 
-  const hasSalePrice = salePrice !== null && salePrice !== "" && Number(salePrice) > 0 && Number(salePrice) < Number(basePrice);
-  const effectivePrice = hasSalePrice ? salePrice! : (selected?.price ?? basePrice);
+  const activeSalePrice = effectiveSalePrice(basePrice, salePrice);
+  const effectivePrice = activeSalePrice ?? selected?.price ?? basePrice;
   const anyInStock = variants.some((variant) => variant.stock_quantity > 0);
   const inStock = selected ? selected.stock_quantity > 0 : anyInStock;
 
@@ -89,7 +90,7 @@ export default function VariantSelector({
     }
     // Use sale price if available, otherwise variant price, then base price
     const unitPrice = Number(
-      hasSalePrice ? salePrice : (selected.price ?? basePrice)
+      activeSalePrice ?? selected.price ?? basePrice
     );
     addItem(
       {
@@ -125,7 +126,7 @@ export default function VariantSelector({
         <p className="font-serif text-3xl">
           {formatPrice(effectivePrice)}
         </p>
-        {salePrice && salePrice !== "" && Number(salePrice) > 0 && Number(salePrice) < Number(basePrice) && (
+        {activeSalePrice !== null && (
           <span className="text-neutral-400 line-through text-lg">
             {formatPrice(basePrice)}
           </span>

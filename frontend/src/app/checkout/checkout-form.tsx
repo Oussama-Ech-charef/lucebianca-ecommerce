@@ -21,6 +21,7 @@ import {
 import type { CheckoutQuote, OrderDetail, OrderPlacementPayload } from "@/lib/types";
 import type { CustomerUser } from "@/lib/types";
 import { buildWhatsAppLink, normalizeWhatsAppNumber } from "@/lib/whatsapp";
+import { readCityRates } from "@/lib/shipping-cities";
 
 type PaymentMethod = "cod" | "whatsapp" | "card";
 
@@ -179,7 +180,8 @@ export default function CheckoutForm() {
   const submitGuard = useRef(false);
   const attemptRef = useRef<CheckoutAttempt | null>(null);
   const currentCartKey = cartKey(items);
-  const quoteContextKey = `${currentCartKey}:${appliedCoupon ?? ""}`;
+  const quoteContextKey = JSON.stringify([currentCartKey, appliedCoupon ?? "", city]);
+  const cityRates = readCityRates(publicSettings?.shipping_cities);
   const quote = recovering ? recoveryAttempt?.payload.expected_quote ?? null
     : quoted?.key === quoteContextKey ? quoted.value : null;
   const couponPreview = quote?.coupon_code ? { ...quote, code: quote.coupon_code } : null;
@@ -256,7 +258,7 @@ export default function CheckoutForm() {
   // Quotes are tied to quantities and the applied coupon, not stored prices.
   // Price reconciliation therefore does not trigger a validation loop.
   useEffect(() => {
-    if (!hydrated || currentCartKey === "[]" || readAttempt()?.uncertain) return;
+    if (!hydrated || currentCartKey === "[]" || !city || readAttempt()?.uncertain) return;
     let cancelled = false;
     const snapshot = captureSnapshot();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- track the new asynchronous quote request
@@ -266,7 +268,7 @@ export default function CheckoutForm() {
         variant_id: item.variant_id,
         quantity: item.quantity,
         unit_price: item.unit_price,
-      })), appliedCoupon ?? undefined,
+      })), appliedCoupon ?? undefined, city,
     )
       .then((response) => {
         if (cancelled) {
@@ -317,7 +319,7 @@ export default function CheckoutForm() {
     return () => {
       cancelled = true;
     };
-  }, [hydrated, currentCartKey, quoteContextKey, appliedCoupon, recovering, captureSnapshot, reconcileCart]);
+  }, [hydrated, currentCartKey, quoteContextKey, appliedCoupon, city, recovering, captureSnapshot, reconcileCart]);
 
   // Payment toggles from settings (defaults to enabled for fresh installs).
   // Card is offered only when the admin toggle and configured gateway allow it.
@@ -360,6 +362,10 @@ export default function CheckoutForm() {
     if (items.length === 0) {
       return;
     }
+    if (!city) {
+      setCouponError("Select your delivery city before applying a coupon.");
+      return;
+    }
 
     setCouponBusy(true);
     setCouponError(null);
@@ -368,7 +374,7 @@ export default function CheckoutForm() {
         captureSnapshot().map((item) => ({
           variant_id: item.variant_id,
           quantity: item.quantity,
-        })), code,
+        })), code, city,
       );
       if (!response.data.valid || !isQuote(response.data.quote)) {
         throw new Error("Review the availability of your cart before applying a coupon.");
@@ -376,7 +382,7 @@ export default function CheckoutForm() {
       reconcileCart(response.data.lines);
       const nextCoupon = response.data.quote.coupon_code;
       setAppliedCoupon(nextCoupon);
-      setQuoted({ key: `${currentCartKey}:${nextCoupon ?? ""}`, value: response.data.quote });
+      setQuoted({ key: JSON.stringify([currentCartKey, nextCoupon ?? "", city]), value: response.data.quote });
       setCouponCode(nextCoupon ?? code);
     } catch (error) {
       setCouponError(
@@ -497,7 +503,7 @@ export default function CheckoutForm() {
         }
         const check = await validateCart(
           snapshot.map(({ variant_id, quantity, unit_price }) => ({ variant_id, quantity, unit_price })),
-          appliedCoupon ?? undefined,
+          appliedCoupon ?? undefined, city,
         );
         reconcileCart(check.data.lines);
         if (!check.data.valid || !isQuote(check.data.quote)) {
@@ -507,7 +513,7 @@ export default function CheckoutForm() {
         }
         const freshQuote = check.data.quote;
         const snapshotKey = cartKey(snapshot);
-        setQuoted({ key: `${snapshotKey}:${freshQuote.coupon_code ?? ""}`, value: freshQuote });
+        setQuoted({ key: JSON.stringify([snapshotKey, freshQuote.coupon_code ?? "", city]), value: freshQuote });
         if (!quote || quoteKey(quote) !== quoteKey(freshQuote)
           || snapshotKey !== currentCartKey || cartKey(captureSnapshot()) !== snapshotKey) {
           setAppliedCoupon(freshQuote.coupon_code);
@@ -590,7 +596,7 @@ export default function CheckoutForm() {
       if (error instanceof ApiError && error.payload.code === "quote_changed" && isQuote(error.payload.quote)) {
         const freshQuote = error.payload.quote;
         setAppliedCoupon(freshQuote.coupon_code);
-        setQuoted({ key: `${cartKey(freshQuote.items)}:${freshQuote.coupon_code ?? ""}`, value: freshQuote });
+        setQuoted({ key: JSON.stringify([cartKey(freshQuote.items), freshQuote.coupon_code ?? "", city]), value: freshQuote });
         reconcileCart(freshQuote.items.map((line) => ({ ...line, requested_quantity: line.quantity, available: true })));
         setQuoteNotice("Your order total changed. Review the updated summary, then submit again to confirm.");
         setRecovering(false);
@@ -726,15 +732,18 @@ export default function CheckoutForm() {
                 <label htmlFor="checkout-city" className="text-sm text-neutral-700">
                   City
                 </label>
-                <input
+                <select
                   id="checkout-city"
-                  type="text"
                   autoComplete="address-level2"
                   value={city}
                   onChange={(event) => setCity(event.target.value)}
-                  placeholder="e.g. Casablanca"
                   className={errors.city ? errorClass : inputClass}
-                />
+                >
+                  <option value="">Select a delivery city</option>
+                  {recovering && city && !cityRates.some((rate) => rate.city === city) && <option value={city}>{city}</option>}
+                  {cityRates.map((rate) => <option key={rate.city} value={rate.city}>{rate.city}</option>)}
+                </select>
+                {cityRates.length === 0 && !recovering && <p className="mt-1 text-xs text-neutral-600">Delivery rates are unavailable. Please contact the store.</p>}
                 {errors.city && (
                   <p className="mt-1 text-xs text-red-700">{errors.city}</p>
                 )}
@@ -947,6 +956,7 @@ export default function CheckoutForm() {
               : submitting
                 ? recovering ? "Checking previous order…" : "Placing order…"
                 : recovering ? "Check previous order"
+                : !city ? "Select a delivery city"
                 : !quote || quoteLoading ? "Checking order total…"
                 : paymentMethod === "whatsapp"
                   ? "Send order via WhatsApp"
@@ -1058,7 +1068,7 @@ export default function CheckoutForm() {
             <div className="flex items-center justify-between">
               <dt className="text-neutral-600">Shipping</dt>
               <dd className="tabular-nums">
-                {quote ? estimatedShipping > 0 ? formatPrice(estimatedShipping) : "Free" : "Checking…"}
+                {quote ? estimatedShipping > 0 ? formatPrice(estimatedShipping) : "Free" : city ? "Checking…" : "Select a city"}
               </dd>
             </div>
             {publicSettings?.free_shipping_threshold &&

@@ -8,6 +8,7 @@ import {
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 
 type Customer = {
   id: number;
@@ -90,6 +91,15 @@ export default function CustomersClient() {
   }, [page, router]);
 
   const isViewOpen = viewCustomer !== null;
+  const customerContainerRef = useRef<HTMLDivElement | null>(null);
+  const customerDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isViewOpen,
+    onClose: closeView,
+    containerRef: customerContainerRef,
+    dialogRef: customerDialogRef,
+  });
   function openView(customer: Customer, ordersPage = 1) {
     const requestId = ++viewRequest.current;
     if (ordersPage === 1) setViewCustomer({ ...customer, orders: [] } as CustomerDetail);
@@ -116,23 +126,6 @@ export default function CustomersClient() {
     viewRequest.current += 1;
     setViewCustomer(null);
   }
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isViewOpen) closeView();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isViewOpen]);
-  useEffect(() => {
-    if (isViewOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isViewOpen]);
 
   if (loading) {
     return (
@@ -279,17 +272,29 @@ export default function CustomersClient() {
       )}
 
       {isViewOpen && viewCustomer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={customerContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close customer details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeView}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <div
+            ref={customerDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="customer-dialog-title"
+            tabIndex={-1}
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-serif text-xl">{viewCustomer.name}</h2>
+                <h2 id="customer-dialog-title" className="font-serif text-xl">{viewCustomer.name}</h2>
                 <p className="mt-1 break-all text-sm text-neutral-500">{viewCustomer.email}</p>
               </div>
               <button

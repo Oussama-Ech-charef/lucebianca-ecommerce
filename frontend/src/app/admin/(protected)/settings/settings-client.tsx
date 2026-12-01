@@ -9,6 +9,10 @@ import {
   getAdminSession,
 } from "@/lib/admin";
 import AccountsTab from "./accounts-tab";
+import SizeGuideEditor from "./size-guide-editor";
+import { readSizeGuide, type SizeGuideRow } from "@/lib/size-guide";
+import CityRatesEditor from "./city-rates-editor";
+import { readCityRates, type CityRate } from "@/lib/shipping-cities";
 
 type Settings = Record<string, string>;
 
@@ -19,8 +23,10 @@ export default function SettingsClient() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [sizeRows, setSizeRows] = useState<SizeGuideRow[]>([]);
+  const [cityRates, setCityRates] = useState<CityRate[]>([]);
   const [activeTab, setActiveTab] = useState<
-    "store" | "shipping" | "payments" | "notifications" | "accounts"
+    "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts"
   >("store");
 
   useEffect(() => {
@@ -53,6 +59,8 @@ export default function SettingsClient() {
 
         const result = await response.json();
         setSettings(result.data || {});
+        setSizeRows(readSizeGuide(result.data?.size_guide));
+        setCityRates(readCityRates(result.data?.shipping_cities));
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to load settings");
       } finally {
@@ -98,7 +106,9 @@ export default function SettingsClient() {
         setSuccess(true);
         setTimeout(() => setSuccess(false), 3000);
       } else {
-        throw new Error("Failed to save settings");
+        const failure = await response.json().catch(() => null);
+        const details = failure?.errors ? Object.values(failure.errors).filter((value) => typeof value === "string").join(" ") : "";
+        throw new Error(details || "Failed to save settings. Please try again.");
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings");
@@ -156,6 +166,10 @@ export default function SettingsClient() {
             }`}
           >
             Shipping
+          </button>
+          <button onClick={() => setActiveTab("sizes")}
+            className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${activeTab === "sizes" ? "border-neutral-900 text-neutral-900" : "border-transparent text-neutral-600 hover:text-neutral-900"}`}>
+            Size Guide
           </button>
           <button
             onClick={() => setActiveTab("payments")}
@@ -251,27 +265,22 @@ export default function SettingsClient() {
         {activeTab === "shipping" && (
           <>
             <h2 className="text-lg font-medium">Shipping Settings</h2>
+            <CityRatesEditor rows={cityRates} disabled={saving} onChange={(rows) => {
+              setCityRates(rows); updateSetting("shipping_cities", JSON.stringify(rows));
+            }} />
             <div>
-              <label className={labelClass}>Default Shipping Cost (MAD)</label>
+              <label htmlFor="admin-free-shipping-threshold" className={labelClass}>Free Shipping Threshold (MAD)</label>
               <input
-                type="text"
-                value={settings.shipping_cost || ""}
-                onChange={(e) => updateSetting("shipping_cost", e.target.value)}
-                className={inputClass}
-                placeholder="30.00"
-              />
-            </div>
-            <div>
-              <label className={labelClass}>Free Shipping Threshold (MAD)</label>
-              <input
+                id="admin-free-shipping-threshold"
+                aria-describedby="admin-free-shipping-threshold-hint"
                 type="text"
                 value={settings.free_shipping_threshold || ""}
                 onChange={(e) => updateSetting("free_shipping_threshold", e.target.value)}
                 className={inputClass}
                 placeholder="500.00"
               />
-              <p className="mt-1 text-xs text-neutral-600">
-                Orders above this amount get free shipping
+              <p id="admin-free-shipping-threshold-hint" className="mt-1 text-xs text-neutral-600">
+                Orders at or above this merchandise subtotal get free shipping before discounts
               </p>
             </div>
           </>
@@ -323,6 +332,8 @@ export default function SettingsClient() {
         )}
 
         {activeTab === "accounts" && <AccountsTab />}
+        {activeTab === "sizes" && <SizeGuideEditor rows={sizeRows} disabled={saving}
+          onChange={(rows) => { setSizeRows(rows); updateSetting("size_guide", JSON.stringify(rows)); }} />}
 
         {activeTab === "notifications" && (
           <>

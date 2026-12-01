@@ -1,5 +1,8 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -42,6 +45,7 @@ async function readErrorMessage(
  * flag — the schema has no active column and all admins are equal operators.
  */
 export default function AccountsTab() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [currentAdminId, setCurrentAdminId] = useState<number | null>(null);
@@ -112,6 +116,10 @@ export default function AccountsTab() {
     setForm(EMPTY_FORM);
     setEditingId(null);
   }
+  const bulk = useBulkDelete({ label: "admin accounts", path: "/api/admin/accounts",
+    items: currentAdminId === null ? [] : accounts.filter((account) => account.id !== currentAdminId).map((account) => ({ id: account.id, label: `${account.name} (${account.email})` })),
+    warning: "Deleted administrators will be signed out. The current and last admin are protected.",
+    onFinished: (removed) => { if (editingId !== null && removed.includes(editingId)) resetForm(); setReloadKey((key) => key + 1); } });
 
   function startEdit(account: AdminAccount) {
     setEditingId(account.id);
@@ -180,9 +188,9 @@ export default function AccountsTab() {
 
   async function handleDelete(account: AdminAccount) {
     if (
-      !window.confirm(
+      !(await confirmAction(
         `Delete the admin account for ${account.name} (${account.email})? They will be signed out immediately.`,
-      )
+      ))
     ) {
       return;
     }
@@ -263,6 +271,7 @@ export default function AccountsTab() {
       ) : null}
 
       <div className="rounded-lg border border-neutral-200 bg-white">
+        <div className="px-4"><BulkToolbar bulk={bulk} mobileClass="" /></div>
         {loading ? (
           <p className="px-4 py-8 text-center text-sm text-neutral-500">
             Loading accounts…
@@ -278,6 +287,7 @@ export default function AccountsTab() {
                 key={account.id}
                 className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between"
               >
+                {currentAdminId !== null && account.id !== currentAdminId && <BulkCheckbox bulk={bulk} id={account.id} label={`admin ${account.name} ${account.email}`} />}
                 <div className="min-w-0">
                   <p className="font-medium text-neutral-900">
                     {account.name}

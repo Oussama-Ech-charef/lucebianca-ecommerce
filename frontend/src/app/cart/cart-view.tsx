@@ -1,11 +1,10 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useState } from "react";
 
 import { useCart } from "@/lib/cart-context";
-import { fetchPublicSettings, formatPrice, type PublicSettings } from "@/lib/storefront";
+import { formatPrice } from "@/lib/storefront";
+import ProductThumbnail from "@/components/product-thumbnail";
 
 const stepperClass =
   "flex h-9 w-9 items-center justify-center rounded border border-neutral-300 text-lg text-neutral-600 transition-colors hover:border-neutral-900 disabled:cursor-not-allowed disabled:border-neutral-200 disabled:text-neutral-300";
@@ -13,21 +12,6 @@ const stepperClass =
 export default function CartView() {
   const { items, totalItems, totalPrice, updateQuantity, removeItem } =
     useCart();
-  const [settings, setSettings] = useState<PublicSettings | null>(null);
-  useEffect(() => {
-    fetchPublicSettings()
-      .then((res) => setSettings(res.data))
-      .catch(() => {});
-  }, []);
-  const shippingEstimate = (() => {
-    const cost = Number(settings?.shipping_cost ?? 0);
-    const threshold = Number(settings?.free_shipping_threshold ?? 0);
-    if (!Number.isFinite(cost) || cost <= 0) return 0;
-    if (Number.isFinite(threshold) && threshold > 0 && totalPrice >= threshold) {
-      return 0;
-    }
-    return cost;
-  })();
 
   if (items.length === 0) {
     return (
@@ -62,12 +46,14 @@ export default function CartView() {
                 className="shrink-0"
               >
                 {item.image_url ? (
-                  <Image
+                  <ProductThumbnail
                     src={item.image_url}
                     alt={item.product_name}
+                    fallbackText={item.product_name.charAt(0)}
                     width={96}
                     height={96}
-                    className="h-24 w-24 rounded-md border border-neutral-200 object-cover sm:h-28 sm:w-28"
+                    imageClassName="h-24 w-24 rounded-md border border-neutral-200 object-cover sm:h-28 sm:w-28"
+                    fallbackClassName="flex h-24 w-24 items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-2xl text-neutral-300 sm:h-28 sm:w-28"
                   />
                 ) : (
                   <div className="flex h-24 w-24 items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-2xl text-neutral-300 sm:h-28 sm:w-28">
@@ -149,17 +135,13 @@ export default function CartView() {
             <div className="flex items-center justify-between">
               <dt className="text-neutral-600">Delivery</dt>
               <dd className="text-neutral-500 tabular-nums">
-                {shippingEstimate > 0
-                  ? `${formatPrice(shippingEstimate)} (est.)`
-                  : totalPrice > 0
-                    ? "Free (est.)"
-                    : "Calculated at checkout"}
+                Calculated after selecting a city
               </dd>
             </div>
             <div className="flex items-center justify-between border-t border-neutral-200 pt-3">
-              <dt className="font-medium text-neutral-900">Total</dt>
+              <dt className="font-medium text-neutral-900">Subtotal before delivery</dt>
               <dd className="font-serif text-lg tabular-nums">
-                {formatPrice(totalPrice + shippingEstimate)}
+                {formatPrice(totalPrice)}
               </dd>
             </div>
           </dl>

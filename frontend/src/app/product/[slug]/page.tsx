@@ -5,6 +5,7 @@ import { cache } from "react";
 
 import { ApiError } from "@/lib/api";
 import { OG_IMAGE, SITE_URL } from "@/lib/site";
+import { effectiveSalePrice, productPriceRange } from "@/lib/pricing";
 import {
   fetchProductDetail,
   formatPrice,
@@ -45,12 +46,7 @@ function productMainImage(product: ProductDetail): string | null {
 }
 
 function productLowPrice(product: ProductDetail): number {
-  const hasSalePrice = product.sale_price && product.sale_price !== "";
-  const basePrice = hasSalePrice ? Number(product.sale_price) : Number(product.base_price);
-  const variantPrices = product.variants
-    .map((variant) => Number(variant.price ?? product.base_price))
-    .filter((value) => Number.isFinite(value));
-  return variantPrices.length > 0 ? Math.min(...variantPrices) : basePrice;
+  return productPriceRange(product.base_price, product.sale_price, product.variants).low;
 }
 
 export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
@@ -100,19 +96,10 @@ export default async function ProductPage({ params }: PageProps) {
     notFound();
   }
 
-  const hasSalePrice = product.sale_price && product.sale_price !== "";
-  const salePriceValue = hasSalePrice ? Number(product.sale_price!) : null;
-
-  const variantPrices = product.variants
-    .map((variant) => Number(variant.price ?? product.base_price))
-    .filter((value) => Number.isFinite(value));
-
-  const lowPrice = hasSalePrice
-    ? Number(product.sale_price!)
-    : (variantPrices.length > 0 ? Math.min(...variantPrices) : Number(product.base_price));
-  const highPrice = hasSalePrice
-    ? Number(product.sale_price!)
-    : (variantPrices.length > 0 ? Math.max(...variantPrices) : Number(product.base_price));
+  const salePrice = effectiveSalePrice(product.base_price, product.sale_price);
+  const hasSalePrice = salePrice !== null;
+  const salePriceValue = salePrice === null ? null : Number(salePrice);
+  const { low: lowPrice, high: highPrice } = productPriceRange(product.base_price, product.sale_price, product.variants);
 
   const inStock =
     product.variants.length === 0 ||
@@ -227,10 +214,10 @@ export default async function ProductPage({ params }: PageProps) {
 
           {product.variants.length > 0 ? (
             <div className="mt-8 flex flex-wrap items-center gap-2">
-              {product.sale_price && product.sale_price !== "" ? (
+              {hasSalePrice ? (
                 <>
                   <span className="font-serif text-lg font-medium text-red-600">
-                    {formatPrice(product.sale_price)}
+                    {formatPrice(salePrice!)}
                   </span>
                   <span className="text-neutral-400 line-through text-sm">
                     {formatPrice(product.base_price)}
@@ -250,11 +237,10 @@ export default async function ProductPage({ params }: PageProps) {
         </div>
       </div>
 
-      {/* Customer Reviews — always rendered (shows the write-review form
-          and an empty state for products with no approved reviews yet).
-          The section self-fetches live data so approvals show up on the
-          next view instead of waiting out this page's 1 h ISR window. */}
-      <ProductReviews slug={product.slug} />
+      {/* Customer reviews use the current product response for their initial
+          state, including the empty state and the write-review form. */}
+      <ProductReviews key={product.id} slug={product.slug} reviews={product.reviews}
+        averageRating={product.average_rating} reviewsMeta={product.reviews_meta} />
     </main>
   );
 }

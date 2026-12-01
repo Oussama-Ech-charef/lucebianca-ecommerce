@@ -1,9 +1,14 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
+import ProductThumbnail from "@/components/product-thumbnail";
+import MediaLibrary from "./media-library";
 import type { Product, ProductImage } from "@/lib/types";
 import type { Category } from "@/lib/types";
 import {
@@ -11,7 +16,8 @@ import {
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
-import { fetchCsrfToken } from "@/lib/api";
+import { api, fetchCsrfToken } from "@/lib/api";
+import { API_URL } from "@/lib/config";
 
 type Variant = {
   id?: number;
@@ -36,7 +42,7 @@ type ProductFormProps = {
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8090";
+const API_BASE = API_URL;
 const MAX_STOCK = 4294967295;
 const validPrice = (value: string) => /^\d{1,8}(\.\d{1,2})?$/.test(value);
 
@@ -55,6 +61,7 @@ function validateVariant(variant: Variant): Record<string, string> {
 }
 
 export default function ProductForm({ productId }: ProductFormProps) {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const isEdit = productId !== undefined;
 
@@ -67,6 +74,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [availableSizes, setAvailableSizes] = useState<string[]>([]);
   const [availableColors, setAvailableColors] = useState<string[]>([]);
+  const [optionErrors, setOptionErrors] = useState<string[]>([]);
+  const [optionRetry, setOptionRetry] = useState(0);
   const [isActive, setIsActive] = useState(true);
   const [metaTitle, setMetaTitle] = useState("");
   const [metaDescription, setMetaDescription] = useState("");
@@ -96,6 +105,10 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [imageUploading, setImageUploading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
   const [imageSuccess, setImageSuccess] = useState<string | null>(null);
+  const variantBulk = useBulkDelete({ scope: String(productId ?? "new"), label: "variants", path: "/api/admin/variants",
+    items: existingVariants.flatMap((variant) => variant.id ? [{ id: variant.id, label: `${variant.size} / ${variant.color} (${variant.sku})` }] : []),
+    warning: "Variants linked to orders cannot be deleted.",
+    onFinished: (removed) => { setExistingVariants((current) => current.filter((variant) => !variant.id || !removed.includes(variant.id))); } });
 
   // Preview object URLs for selected files — revokes on change/unmount to avoid leaks
   useEffect(() => {
@@ -255,45 +268,36 @@ export default function ProductForm({ productId }: ProductFormProps) {
   }
 
   useEffect(() => {
-    async function fetchCategories() {
-      try {
-        const response = await fetch(
-          `${process.env.NEXT_PUBLIC_API_URL}/api/categories`
-        );
-        if (response.ok) {
-          const result = await response.json();
-          setCategories(result.data || []);
-        }
-      } catch (err) {
-        console.error("Failed to fetch categories", err);
+    const controller = new AbortController();
+    async function fetchOptions(path: string): Promise<unknown[]> {
+      const result: unknown = await api(path, { signal: controller.signal });
+      if (!result || typeof result !== "object" || !("data" in result) || !Array.isArray(result.data)) {
+        throw new Error("Invalid option response");
       }
-    }
-    async function fetchSizes() {
-      try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/sizes`);
-        if (res.ok) {
-          const data = await res.json();
-          setAvailableSizes((data.data || []).map((s: { name: string }) => s.name));
-        }
-      } catch (err) {
-        console.error("Failed to fetch sizes", err);
+      if (!result.data.every((item: unknown) => item !== null && typeof item === "object"
+        && "name" in item && typeof item.name === "string")) {
+        throw new Error("Invalid option response");
       }
+      return result.data;
     }
-    async function fetchColors() {
-      try {
-        const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/colors`);
-        if (res.ok) {
-          const data = await res.json();
-          setAvailableColors((data.data || []).map((c: { name: string }) => c.name));
-        }
-      } catch (err) {
-        console.error("Failed to fetch colors", err);
-      }
+    async function loadOptions() {
+      const results = await Promise.allSettled([
+        fetchOptions("/api/categories"), fetchOptions("/api/sizes"), fetchOptions("/api/colors"),
+      ]);
+      if (controller.signal.aborted) return;
+      const failed: string[] = [];
+      const [categoryResult, sizeResult, colorResult] = results;
+      if (categoryResult.status === "fulfilled") setCategories(categoryResult.value as Category[]);
+      else failed.push("categories");
+      if (sizeResult.status === "fulfilled") setAvailableSizes(sizeResult.value.map((s) => (s as { name: string }).name));
+      else failed.push("sizes");
+      if (colorResult.status === "fulfilled") setAvailableColors(colorResult.value.map((c) => (c as { name: string }).name));
+      else failed.push("colors");
+      setOptionErrors(failed);
     }
-    fetchCategories();
-    fetchSizes();
-    fetchColors();
-  }, []);
+    void loadOptions();
+    return () => controller.abort();
+  }, [optionRetry]);
 
   useEffect(() => {
     if (productId === undefined) {
@@ -559,7 +563,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
       setExistingVariants(existingVariants.filter((v) => v.id !== variant.id));
       return;
     }
-    if (!confirm(`Delete variant ${variant.size} / ${variant.color} (${variant.sku})?`)) return;
+    if (!(await confirmAction(`Delete variant ${variant.size} / ${variant.color} (${variant.sku})?`))) return;
     const session = getAdminSession();
     if (session === null) {
       setError("Your session has expired. Please sign in again.");
@@ -718,6 +722,14 @@ export default function ProductForm({ productId }: ProductFormProps) {
           {error}
           {stockConflictId !== null ? <button type="button" onClick={() => window.location.reload()}
             className="mt-2 block font-medium underline underline-offset-4">Reload current stock</button> : null}
+        </div>
+      )}
+
+      {optionErrors.length > 0 && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          Could not load {optionErrors.join(", ")}. Some product options may be unavailable.
+          <button type="button" onClick={() => setOptionRetry((current) => current + 1)}
+            className="mt-2 block font-medium underline underline-offset-4">Retry loading options</button>
         </div>
       )}
 
@@ -919,11 +931,14 @@ export default function ProductForm({ productId }: ProductFormProps) {
                         key={img.id}
                         className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white"
                       >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
+                        <ProductThumbnail
                           src={img.image_url}
                           alt="Product image"
-                          className="h-32 w-full object-cover"
+                          fallbackText={name.charAt(0) || "L"}
+                          width={512}
+                          height={128}
+                          imageClassName="h-32 w-full object-cover"
+                          fallbackClassName="flex h-32 w-full items-center justify-center bg-neutral-100 font-serif text-3xl text-neutral-300"
                         />
                         <div className="flex items-center justify-between px-2 py-1.5">
                           <span className="text-xs text-neutral-600">Order: {img.sort_order}</span>
@@ -941,6 +956,8 @@ export default function ProductForm({ productId }: ProductFormProps) {
               {existingImages.length === 0 && (
                 <p className="text-sm text-neutral-500">No images yet. Add some below.</p>
               )}
+
+              <MediaLibrary productId={productId!} onAttached={setExistingImages} />
 
               {/* File input */}
               <div>
@@ -1069,6 +1086,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
           {isEdit ? (
             <>
+              <BulkToolbar bulk={variantBulk} mobileClass="" />
               {existingVariants.length === 0 && (
                 <p className="mb-4 text-sm text-neutral-500">No variants yet.</p>
               )}
@@ -1078,6 +1096,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
                   className="mb-4 rounded-lg border border-neutral-200 p-4"
                 >
                   <div className="mb-2 flex items-center justify-between">
+                    {variant.id && <BulkCheckbox bulk={variantBulk} id={variant.id} label={`variant ${variant.sku}`} />}
                     <p className="text-sm font-medium">Variant {index + 1} {variant.sku && `— ${variant.sku}`}</p>
                     <button
                       type="button"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 
 import { ApiError, api, fetchCsrfToken } from "@/lib/api";
 import { useCustomerSession } from "@/lib/customer-auth";
@@ -14,13 +14,11 @@ type ReviewItem = {
   user_name: string | null;
 };
 
-type ProductReviewsPayload = {
-  reviews: ReviewItem[];
-  average_rating: number | null;
-};
-
 interface Props {
   slug: string;
+  reviews: ReviewItem[];
+  averageRating: number | null;
+  reviewsMeta?: { total: number; next_cursor: string | null };
 }
 
 function StarRating({ rating, size = "text-lg" }: { rating: number; size?: string }) {
@@ -51,17 +49,16 @@ function StarRating({ rating, size = "text-lg" }: { rating: number; size?: strin
 /**
  * Customer reviews section for the product page.
  *
- * The surrounding page is ISR-cached (revalidate = 3600) so price/stock stay
- * fast and SEO-friendly — but that cache would hide freshly approved reviews
- * for up to an hour. This section therefore fetches its own data live from
- * the existing public endpoint on every mount (browser request, no Next
- * cache), so approvals become visible on the customer's next view while the
- * cached page shell is untouched.
+ * Initial reviews come from the dynamically rendered, no-store product detail.
+ * New submissions remain hidden until moderation; a subsequent page request
+ * fetches fresh product data, including newly approved reviews.
  */
-export default function ProductReviews({ slug }: Props) {
-  const [reviews, setReviews] = useState<ReviewItem[] | null>(null);
-  const [averageRating, setAverageRating] = useState(0);
-  const [loadFailed, setLoadFailed] = useState(false);
+export default function ProductReviews({ slug, reviews: initialReviews, averageRating, reviewsMeta }: Props) {
+  const [reviews, setReviews] = useState(initialReviews);
+  const [nextCursor, setNextCursor] = useState(reviewsMeta?.next_cursor ?? null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pageError, setPageError] = useState<string | null>(null);
+  const pageGuard = useRef(false);
   const [showForm, setShowForm] = useState(false);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
@@ -74,31 +71,28 @@ export default function ProductReviews({ slug }: Props) {
   // signed-in button appears on the post-hydration re-render.
   const token = useCustomerSession()?.token ?? null;
 
-  // Live reviews + average rating. Re-run after a successful submit? Not
-  // needed: submissions await admin approval, so the list cannot change yet.
-  useEffect(() => {
-    let cancelled = false;
-
-    api<{ data: ProductReviewsPayload }>(
-      `/api/products/${encodeURIComponent(slug)}`,
-    )
-      .then((response) => {
-        if (cancelled) {
-          return;
-        }
-        setReviews(response.data.reviews ?? []);
-        setAverageRating(Math.round(Number(response.data.average_rating ?? 0)));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setLoadFailed(true);
-        }
+  async function loadMore() {
+    if (!nextCursor || pageGuard.current) return;
+    pageGuard.current = true;
+    setLoadingMore(true);
+    setPageError(null);
+    try {
+      const response = await api<{ data: ReviewItem[]; meta: { next_cursor: string | null } }>(
+        `/api/products/${encodeURIComponent(slug)}/reviews?before=${encodeURIComponent(nextCursor)}`,
+        { cache: "no-store" },
+      );
+      setReviews((current) => {
+        const existing = new Set(current.map((review) => review.id));
+        return [...current, ...response.data.filter((review) => !existing.has(review.id))];
       });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [slug]);
+      setNextCursor(response.meta.next_cursor);
+    } catch {
+      setPageError("Could not load more reviews. Please try again.");
+    } finally {
+      pageGuard.current = false;
+      setLoadingMore(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -133,7 +127,7 @@ export default function ProductReviews({ slug }: Props) {
     }
   }
 
-  const hasReviews = reviews !== null && reviews.length > 0;
+  const hasReviews = reviews.length > 0;
 
   return (
     <section className="mt-12 border-t border-neutral-200 pt-10">
@@ -141,22 +135,14 @@ export default function ProductReviews({ slug }: Props) {
 
       {/* Average Rating */}
       <div className="mt-4 flex items-center gap-4">
-        {reviews === null && !loadFailed ? (
-          <p className="text-sm text-neutral-500">Loading reviews…</p>
-        ) : loadFailed ? (
-          <p className="text-sm text-neutral-500">
-            Reviews are unavailable right now.
-          </p>
-        ) : (
           <>
-            <StarRating rating={averageRating} size="text-2xl" />
+            <StarRating rating={Math.round(Number(averageRating ?? 0))} size="text-2xl" />
             <span className="text-sm text-neutral-600">
               {hasReviews
-                ? `${reviews.length} ${reviews.length === 1 ? "review" : "reviews"}`
+                ? `${reviewsMeta?.total ?? reviews.length} ${(reviewsMeta?.total ?? reviews.length) === 1 ? "review" : "reviews"}`
                 : "No reviews yet"}
             </span>
           </>
-        )}
       </div>
 
       {/* Write Review Button */}
@@ -278,6 +264,13 @@ export default function ProductReviews({ slug }: Props) {
           ))}
         </div>
       )}
+      {pageError ? <p role="alert" className="mt-4 text-sm text-red-700">{pageError}</p> : null}
+      {nextCursor ? (
+        <button type="button" onClick={() => void loadMore()} disabled={loadingMore}
+          className="mt-6 rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium text-neutral-900 disabled:opacity-50">
+          {loadingMore ? "Loading reviews…" : "Load more reviews"}
+        </button>
+      ) : null}
     </section>
   );
 }

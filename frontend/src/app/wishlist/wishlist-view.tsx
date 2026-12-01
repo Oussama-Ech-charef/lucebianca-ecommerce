@@ -9,8 +9,10 @@ import {
   useCustomerSession,
 } from "@/lib/customer-auth";
 import { formatPrice } from "@/lib/storefront";
+import { effectiveSalePrice } from "@/lib/pricing";
+import { customerSessionEpoch, getLatestCustomerSession } from "@/lib/customer-session";
 import { removeFromWishlist, fetchWishlist } from "@/lib/wishlist";
-import type { WishlistItem } from "@/lib/types";
+import type { CustomerAuthPayload, WishlistItem } from "@/lib/types";
 
 /**
  * /wishlist — the signed-in customer's saved products.
@@ -23,6 +25,11 @@ import type { WishlistItem } from "@/lib/types";
  */
 export default function WishlistView() {
   const session = useCustomerSession();
+  const generation = customerSessionEpoch();
+  return <WishlistForSession key={`${session?.user.id ?? "guest"}:${generation}`} session={session} generation={generation} />;
+}
+
+function WishlistForSession({ session, generation }: { session: CustomerAuthPayload | null; generation: number }) {
   const [items, setItems] = useState<WishlistItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<number | null>(null);
@@ -30,6 +37,10 @@ export default function WishlistView() {
   const [reloadKey, setReloadKey] = useState(0);
 
   const token = session?.token ?? null;
+  const ownerId = session?.user.id ?? null;
+  const isCurrentOwner = () => ownerId !== null
+    && getLatestCustomerSession()?.user.id === ownerId
+    && customerSessionEpoch() === generation;
 
   useEffect(() => {
     if (token === null) {
@@ -39,14 +50,14 @@ export default function WishlistView() {
 
     fetchWishlist(token)
       .then((response) => {
-        if (cancelled) {
+        if (cancelled || !isCurrentOwner()) {
           return;
         }
         setItems(response.data);
         setError(null);
       })
       .catch((err) => {
-        if (cancelled) {
+        if (cancelled || !isCurrentOwner()) {
           return;
         }
         if (err instanceof ApiError && err.status === 401) {
@@ -63,6 +74,8 @@ export default function WishlistView() {
     return () => {
       cancelled = true;
     };
+  // Identity is stable for this keyed component; re-run on token renewal.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, reloadKey]);
 
   async function handleRemove(item: WishlistItem) {
@@ -73,10 +86,12 @@ export default function WishlistView() {
     setRemovingId(item.product_id);
     try {
       await removeFromWishlist(item.product_id, token);
+      if (!isCurrentOwner()) return;
       setItems((prev) =>
         prev ? prev.filter((row) => row.product_id !== item.product_id) : prev,
       );
     } catch (err) {
+      if (!isCurrentOwner()) return;
       if (err instanceof ApiError && err.status === 401) {
         clearCustomerSession();
         return;
@@ -87,7 +102,7 @@ export default function WishlistView() {
           : `Could not remove ${item.name}. Try again.`,
       );
     } finally {
-      setRemovingId(null);
+      if (isCurrentOwner()) setRemovingId(null);
     }
   }
 
@@ -184,7 +199,7 @@ export default function WishlistView() {
               </div>
               <div className="flex shrink-0 items-center justify-between gap-4 sm:justify-end">
                 <p className="font-serif text-lg tabular-nums">
-                  {formatPrice(Number(item.base_price))}
+                  {formatPrice(Number(effectiveSalePrice(item.base_price, item.sale_price) ?? item.base_price))}
                 </p>
                 <button
                   type="button"

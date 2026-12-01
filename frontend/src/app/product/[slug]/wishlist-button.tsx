@@ -9,6 +9,8 @@ import {
   useCustomerSession,
 } from "@/lib/customer-auth";
 import { addToWishlist, fetchWishlist, removeFromWishlist } from "@/lib/wishlist";
+import { customerSessionEpoch, getLatestCustomerSession } from "@/lib/customer-session";
+import type { CustomerAuthPayload } from "@/lib/types";
 
 /**
  * Wishlist toggle for the product page.
@@ -26,11 +28,26 @@ export default function WishlistButton({
   productName: string;
 }) {
   const session = useCustomerSession();
+  const generation = customerSessionEpoch();
+  return <WishlistButtonForSession key={`${session?.user.id ?? "guest"}:${generation}:${productId}`}
+    session={session} generation={generation} productId={productId} productName={productName} />;
+}
+
+function WishlistButtonForSession({ session, generation, productId, productName }: {
+  session: CustomerAuthPayload | null;
+  generation: number;
+  productId: number;
+  productName: string;
+}) {
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const token = session?.token ?? null;
+  const ownerId = session?.user.id ?? null;
+  const isCurrentOwner = () => ownerId !== null
+    && getLatestCustomerSession()?.user.id === ownerId
+    && customerSessionEpoch() === generation;
 
   // Reflect the server's wishlist state once we have a session. An expired
   // token (401) clears the session so the control falls back to sign-in.
@@ -42,13 +59,13 @@ export default function WishlistButton({
 
     fetchWishlist(token)
       .then((response) => {
-        if (cancelled) {
+        if (cancelled || !isCurrentOwner()) {
           return;
         }
         setSaved(response.data.some((item) => item.product_id === productId));
       })
       .catch((err) => {
-        if (cancelled) {
+        if (cancelled || !isCurrentOwner()) {
           return;
         }
         if (err instanceof ApiError && err.status === 401) {
@@ -60,6 +77,8 @@ export default function WishlistButton({
     return () => {
       cancelled = true;
     };
+  // Identity is stable for this keyed component; re-run on token renewal.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, productId]);
 
   async function handleToggle() {
@@ -73,12 +92,15 @@ export default function WishlistButton({
     try {
       if (wasSaved) {
         await removeFromWishlist(productId, token);
+        if (!isCurrentOwner()) return;
         setSaved(false);
       } else {
         await addToWishlist(productId, token);
+        if (!isCurrentOwner()) return;
         setSaved(true);
       }
     } catch (err) {
+      if (!isCurrentOwner()) return;
       if (err instanceof ApiError && err.status === 401) {
         clearCustomerSession();
       } else {
@@ -88,7 +110,7 @@ export default function WishlistButton({
         setSaved(wasSaved);
       }
     } finally {
-      setPending(false);
+      if (isCurrentOwner()) setPending(false);
     }
   }
 

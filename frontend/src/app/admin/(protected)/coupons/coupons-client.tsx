@@ -1,5 +1,8 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -79,6 +82,7 @@ async function readErrorMessage(
 }
 
 export default function CouponsClient() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [loading, setLoading] = useState(true);
@@ -145,6 +149,10 @@ export default function CouponsClient() {
     setForm(EMPTY_FORM);
     setEditingId(null);
   }
+  const bulk = useBulkDelete({ label: "coupons", path: "/api/admin/coupons",
+    items: coupons.map((coupon) => ({ id: coupon.id, label: coupon.code })),
+    warning: "Existing orders keep their discount snapshot.",
+    onFinished: (removed) => { if (editingId !== null && removed.includes(editingId)) resetForm(); setReloadKey((key) => key + 1); } });
 
   function startEdit(coupon: Coupon) {
     setEditingId(coupon.id);
@@ -212,9 +220,9 @@ export default function CouponsClient() {
 
   async function handleDelete(coupon: Coupon) {
     if (
-      !window.confirm(
+      !(await confirmAction(
         `Delete coupon "${coupon.code}"? Existing orders keep their discount snapshot.`,
-      )
+      ))
     ) {
       return;
     }
@@ -293,6 +301,7 @@ export default function CouponsClient() {
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <section className="rounded-lg border border-neutral-200 bg-white">
+          <div className="px-4"><BulkToolbar bulk={bulk} mobileClass="sm:hidden" /></div>
           <div className="border-b border-neutral-200 px-4 py-3">
             <h2 className="text-sm font-medium text-neutral-900">
               All coupons
@@ -326,6 +335,7 @@ export default function CouponsClient() {
                       <th className="px-4 py-3 font-medium">
                         <span className="sr-only">Actions</span>
                       </th>
+                      <th scope="col" className="px-4 py-2 text-right"><BulkSelectAll bulk={bulk} /></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-neutral-100">
@@ -378,6 +388,7 @@ export default function CouponsClient() {
                               </button>
                             </div>
                           </td>
+                          <td className="px-4 py-3 text-right"><BulkCheckbox bulk={bulk} id={coupon.id} label={`coupon ${coupon.code}`} /></td>
                         </tr>
                       );
                     })}
@@ -392,6 +403,7 @@ export default function CouponsClient() {
                   return (
                     <li key={coupon.id} className="px-4 py-4">
                       <div className="flex items-start justify-between gap-3">
+                        <BulkCheckbox bulk={bulk} id={coupon.id} label={`coupon ${coupon.code}`} />
                         <div>
                           <p className="font-medium text-neutral-900">
                             {coupon.code}

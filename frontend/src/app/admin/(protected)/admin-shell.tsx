@@ -3,11 +3,12 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
+import { adminTokenExpiry, clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
 import { API_URL } from "@/lib/config";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 
 /**
  * Protected admin shell.
@@ -49,42 +50,69 @@ export default function AdminShell({ children }: { children: ReactNode }) {
     });
   };
 
+  const mobileContainerRef = useRef<HTMLDivElement | null>(null);
+  const mobileDialogRef = useRef<HTMLElement | null>(null);
+
+  useModalDialog<HTMLElement>({
+    open: mobileOpen,
+    onClose: () => setMobileOpen(false),
+    containerRef: mobileContainerRef,
+    dialogRef: mobileDialogRef,
+  });
+
   useEffect(() => {
-    const session = getAdminSession();
-    if (session === null) {
-      clearAdminSession();
-      router.replace("/admin/login");
-      return;
-    }
-    // Real verification: the JWT itself must still be valid (not just present).
     let cancelled = false;
-    fetch(`${API_URL}/api/admin/auth/me`, {
-      headers: { Authorization: `Bearer ${session.token}` },
-    })
-      .then((res) => {
-        if (cancelled) return;
-        if (res.status === 401 || res.status === 404) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let checkedToken: string | null = null;
+    function checkSession() {
+      if (timer) clearTimeout(timer);
+      const session = getAdminSession();
+      if (!session) {
+        clearAdminSession();
+        router.replace("/admin/login");
+        return;
+      }
+      const expiry = adminTokenExpiry(session.token);
+      if (expiry === null || expiry <= Date.now()) {
+        if (getAdminSession()?.token === session.token) {
           clearAdminSession();
           router.replace("/admin/login");
         }
-      })
-      .catch(() => {
-        // Network failure — keep the shell (API calls will surface 401s
-        // individually); do not log out on transient errors.
-      });
+        return;
+      }
+      timer = setTimeout(checkSession, Math.min(expiry - Date.now(), 2147483647));
+      if (checkedToken === session.token) return;
+      checkedToken = session.token;
+      fetch(`${API_URL}/api/admin/auth/me`, { headers: { Authorization: `Bearer ${session.token}` } })
+        .then((response) => {
+          if (!cancelled && getAdminSession()?.token === session.token && (response.status === 401 || response.status === 404)) {
+            clearAdminSession();
+            router.replace("/admin/login");
+          }
+        })
+        .catch(() => { /* Keep the session on a transient network failure. */ });
+    }
+    checkSession();
+    window.addEventListener("focus", checkSession);
+    window.addEventListener("storage", checkSession);
     return () => {
       cancelled = true;
+      if (timer) clearTimeout(timer);
+      window.removeEventListener("focus", checkSession);
+      window.removeEventListener("storage", checkSession);
     };
   }, [router]);
 
+  // The mobile drawer is hidden at md+; close it on that breakpoint so the
+  // hidden panel cannot keep the body scroll-locked.
   useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setMobileState((prev) => ({ path: prev.path, open: false }));
-      }
+    const media = window.matchMedia("(min-width: 768px)");
+    function onBreakpointChange() {
+      if (!media.matches) return;
+      setMobileState((prev) => (prev.open ? { ...prev, open: false } : prev));
     }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    media.addEventListener("change", onBreakpointChange);
+    return () => media.removeEventListener("change", onBreakpointChange);
   }, []);
 
   async function handleLogout() {
@@ -186,15 +214,24 @@ export default function AdminShell({ children }: { children: ReactNode }) {
       </header>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 z-[60] md:hidden">
+        <div
+          ref={mobileContainerRef}
+          className="fixed inset-0 z-[60] md:hidden"
+        >
           <button
             type="button"
             aria-label="Close menu"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={() => setMobileOpen(false)}
             className="absolute inset-0 bg-black/40"
           />
           <nav
+            ref={mobileDialogRef}
             aria-label="Mobile admin"
+            role="dialog"
+            aria-modal="true"
+            tabIndex={-1}
             className="absolute bottom-0 right-0 top-0 flex w-72 max-w-[80%] flex-col bg-white p-6 shadow-xl"
           >
             <div className="flex items-center justify-between gap-2">

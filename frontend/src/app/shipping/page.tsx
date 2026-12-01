@@ -1,89 +1,55 @@
 import type { Metadata } from "next";
-
-/**
- * /shipping — supported regions, costs, timelines and the free-shipping
- * threshold (spec section 6).
- *
- * Centralized fallback in `lib/config.ts` (`SHIPPING_FALLBACK` +
- * `FREE_SHIPPING_THRESHOLD_FALLBACK`). Live values come from
- * `GET /api/settings/public` (`shipping_cost`, `free_shipping_threshold`)
- * once admin configures them; until then this placeholder list is shown
- * with an explicit “placeholders” disclosure so missing prod config
- * fails safely (still renders, no inventing).
- */
-import { FREE_SHIPPING_THRESHOLD_FALLBACK, SHIPPING_FALLBACK } from "@/lib/config";
-
-const SHIPPING_OPTIONS: {
-  region: string;
-  cost: string;
-  time: string;
-}[] = [...SHIPPING_FALLBACK];
+import Link from "next/link";
+import { fetchPublicSettings, formatPrice } from "@/lib/storefront";
+import { readCityRates, type CityRate } from "@/lib/shipping-cities";
 
 export const metadata: Metadata = { title: "Shipping" };
+export const dynamic = "force-dynamic";
 
-export default function ShippingPage() {
+// Match the existing checkout's non-negative, two-decimal settings contract.
+function shippingAmount(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d{1,8}(?:\.\d{1,2})?$/.test(value)) return null;
+  return Number(value);
+}
+
+export default async function ShippingPage() {
+  let rates: CityRate[] = [];
+  let threshold: number | null = null;
+  try {
+    const { data } = await fetchPublicSettings();
+    rates = readCityRates(data.shipping_cities);
+    threshold = shippingAmount(data.free_shipping_threshold);
+  } catch {
+    // Never present invented prices when the settings service is unavailable.
+  }
+
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-14">
       <h1 className="font-serif text-3xl">Shipping</h1>
-      <p className="mt-3 text-sm text-neutral-500">
-        Where we deliver, what it costs, and when it arrives.
-      </p>
+      <p className="mt-3 text-sm text-neutral-500">Delivery fees are confirmed in your checkout summary.</p>
 
-      <div className="mt-8 rounded-lg border border-green-200 bg-green-50 px-4 py-4 text-sm text-green-700">
-        <p className="font-medium">Free shipping on orders over {FREE_SHIPPING_THRESHOLD_FALLBACK}</p>
-        <p className="mt-1">
-          Orders within Morocco qualify for free delivery when your total
-          reaches the threshold.
-        </p>
-      </div>
-
-      <div className="mt-8 overflow-x-auto rounded-lg border border-neutral-200">
-        <table className="w-full min-w-[440px] border-collapse text-sm">
-          <thead>
-            <tr className="bg-neutral-50 text-left text-xs uppercase tracking-wider text-neutral-500">
-              <th scope="col" className="px-4 py-3 font-medium">
-                Region
-              </th>
-              <th scope="col" className="px-4 py-3 font-medium">
-                Cost
-              </th>
-              <th scope="col" className="px-4 py-3 font-medium">
-                Delivery time
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-neutral-100">
-            {SHIPPING_OPTIONS.map((option) => (
-              <tr key={option.region}>
-                <th scope="row" className="px-4 py-3 font-medium text-neutral-900">
-                  {option.region}
-                </th>
-                <td className="px-4 py-3 tabular-nums text-neutral-700">{option.cost}</td>
-                <td className="px-4 py-3 text-neutral-700">{option.time}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="mt-8 space-y-6 text-sm leading-7 text-neutral-700">
-        <section>
-          <h2 className="font-serif text-xl text-neutral-900">Order processing</h2>
-          <p className="mt-3">
-            Orders are packed and dispatched within 1–2 business days of being
-            confirmed. Cash-on-delivery orders are confirmed by phone before
-            dispatch, which can add a day to the timeline.
+      <section className="mt-8 rounded-lg border border-neutral-200 p-6" aria-labelledby="shipping-fees-heading">
+        <h2 id="shipping-fees-heading" className="font-serif text-xl text-neutral-900">Shipping cost</h2>
+        {rates.length === 0 ? (
+          <p className="mt-3 text-sm text-neutral-700">Shipping rates are currently unavailable here. Check your order summary at checkout.</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-neutral-100 text-sm text-neutral-700">
+            {rates.map((rate) => <li key={rate.city} className="flex justify-between gap-4 py-2"><span>{rate.city}</span><span className="font-medium tabular-nums">{formatPrice(rate.cost)}</span></li>)}
+          </ul>
+        )}
+        {threshold !== null && threshold > 0 ? (
+          <p className="mt-3 text-sm text-neutral-700">
+            Shipping is free when the merchandise subtotal reaches {formatPrice(threshold)} before discounts.
           </p>
-        </section>
-        <section>
-          <h2 className="font-serif text-xl text-neutral-900">Tracking</h2>
-          <p className="mt-3">
-            Once your order ships, the store contacts you on the phone number
-            provided to confirm the delivery details and timing. International
-            orders include a tracking number shared by email or WhatsApp.
-          </p>
-        </section>
-      </div>
+        ) : threshold === 0 ? (
+          <p className="mt-3 text-sm text-neutral-700">No free-shipping threshold is currently configured.</p>
+        ) : null}
+      </section>
+
+      <section className="mt-8 text-sm leading-7 text-neutral-700">
+        <h2 className="font-serif text-xl text-neutral-900">Delivery areas and timing</h2>
+        <p className="mt-3">For delivery availability, timing, and tracking details, please <Link href="/contact" className="font-medium underline underline-offset-4">contact the store</Link>.</p>
+      </section>
     </main>
   );
 }

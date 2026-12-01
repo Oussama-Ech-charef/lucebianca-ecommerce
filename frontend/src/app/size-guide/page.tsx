@@ -3,19 +3,23 @@ import type { Metadata } from "next";
 /**
  * /size-guide — fit chart in centimeters per size (spec section 6).
  *
- * Centralized fallback in `lib/config.ts` (`SIZE_CHART_FALLBACK`).
- * TODO (owner): replace with real garment measurements (flat chest/length/
- * shoulder/sleeve) once samples are measured. Visual design preserved.
+ * Owner-entered measurements from the dashboard settings.
  */
-import { SIZE_CHART_FALLBACK } from "@/lib/config";
-
-const SIZE_CHART: { size: string; chest: string; length: string; shoulder: string; sleeve: string }[] = [
-  ...SIZE_CHART_FALLBACK,
-];
+import { fetchPublicSettings } from "@/lib/storefront";
+import { readSizeGuide, type SizeGuideRow } from "@/lib/size-guide";
+import Link from "next/link";
 
 export const metadata: Metadata = { title: "Size guide" };
+export const dynamic = "force-dynamic";
 
-export default function SizeGuidePage() {
+export default async function SizeGuidePage() {
+  let rows: SizeGuideRow[] = [];
+  try {
+    const { data } = await fetchPublicSettings();
+    rows = readSizeGuide(data.size_guide);
+  } catch {
+    // Unavailable measurements must never be replaced with invented numbers.
+  }
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-6 py-14">
       <h1 className="font-serif text-3xl">Size guide</h1>
@@ -23,7 +27,11 @@ export default function SizeGuidePage() {
         Measurements are in centimeters, taken flat on a laid-out garment.
       </p>
 
-      <div className="mt-8 overflow-x-auto rounded-lg border border-neutral-200">
+      {rows.length === 0 ? (
+        <p className="mt-8 text-sm text-neutral-700">
+          Size measurements are currently unavailable. Please <Link href="/contact" className="underline underline-offset-4">contact the store</Link> for help choosing your size.
+        </p>
+      ) : <div className="mt-8 overflow-x-auto rounded-lg border border-neutral-200">
         <table className="w-full min-w-[480px] border-collapse text-sm">
           <thead>
             <tr className="bg-neutral-50 text-left text-xs uppercase tracking-wider text-neutral-500">
@@ -31,7 +39,7 @@ export default function SizeGuidePage() {
                 Size
               </th>
               <th scope="col" className="px-4 py-3 font-medium">
-                Chest
+                Chest width
               </th>
               <th scope="col" className="px-4 py-3 font-medium">
                 Length
@@ -45,7 +53,7 @@ export default function SizeGuidePage() {
             </tr>
           </thead>
           <tbody className="divide-y divide-neutral-100">
-            {SIZE_CHART.map((row) => (
+            {rows.map((row) => (
               <tr key={row.size}>
                 <th scope="row" className="px-4 py-3 font-medium text-neutral-900">
                   {row.size}
@@ -58,7 +66,7 @@ export default function SizeGuidePage() {
             ))}
           </tbody>
         </table>
-      </div>
+      </div>}
 
       <div className="mt-8 space-y-6 text-sm leading-7 text-neutral-700">
         <section>
@@ -80,8 +88,8 @@ export default function SizeGuidePage() {
           <h2 className="font-serif text-xl text-neutral-900">Measuring tips</h2>
           <ul className="mt-3 list-disc space-y-2 pl-5">
             <li>
-              <strong className="font-medium text-neutral-900">Chest:</strong> measure around the fullest part of your
-              chest, keeping the tape level under the arms.
+              <strong className="font-medium text-neutral-900">Chest width:</strong> lay the garment flat and measure
+              straight across from armpit to armpit. This is not body circumference.
             </li>
             <li>
               <strong className="font-medium text-neutral-900">Length:</strong> from the top of the shoulder at the
@@ -96,8 +104,7 @@ export default function SizeGuidePage() {
             </li>
           </ul>
           <p className="mt-4 text-xs text-neutral-400">
-            Note: measurements are approximate guides. Final garment
-            measurements will be confirmed with the real samples.
+            Compare these measurements with a garment you already own, laid flat.
           </p>
         </section>
       </div>

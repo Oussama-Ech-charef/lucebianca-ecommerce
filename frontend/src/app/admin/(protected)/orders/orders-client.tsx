@@ -1,7 +1,9 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   clearAdminSession,
@@ -12,6 +14,7 @@ import {
 } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
 import { formatPrice } from "@/lib/storefront";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 import type {
   AdminOrder,
   OrderDetail,
@@ -152,6 +155,7 @@ type Meta = { page: number; per_page: number; total: number; pages: number };
  * PUT to the admin API and update the row in place without a page reload.
  */
 export default function OrdersClient() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -168,6 +172,16 @@ export default function OrdersClient() {
 
   const [updatingId, setUpdatingId] = useState<number | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+
+  const orderContainerRef = useRef<HTMLDivElement | null>(null);
+  const orderDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isModalOpen,
+    onClose: closeModal,
+    containerRef: orderContainerRef,
+    dialogRef: orderDialogRef,
+  });
 
   const redirectToLogin = useCallback(() => {
     clearAdminSession();
@@ -241,12 +255,16 @@ export default function OrdersClient() {
       return;
     }
     if (status === "cancelled") {
-      const ok = window.confirm(
+      const ok = await confirmAction(
         `Cancel order #${orderId}? Reserved stock will be restored. This cannot be undone.`,
       );
       if (!ok) {
         // Reset the select by re-rendering (state unchanged already).
         setUpdatingId(null);
+        return;
+      }
+      if (getAdminSession()?.token !== token) {
+        setUpdateError("Your session changed. Please reload the page before updating this order.");
         return;
       }
     }
@@ -317,47 +335,6 @@ export default function OrdersClient() {
     setDetail(null);
     setDetailError(null);
   }
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape" && isModalOpen) {
-        closeModal();
-      }
-      // Simple focus trap: keep Tab inside the dialog while open.
-      if (event.key === "Tab" && isModalOpen) {
-        const dialog = document.querySelector('[data-order-dialog="true"]');
-        if (!dialog) return;
-        const focusables = Array.from(
-          dialog.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled])',
-          ),
-        ).filter((el) => el.offsetParent !== null);
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isModalOpen]);
-
-  useEffect(() => {
-    if (isModalOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isModalOpen]);
 
   const statusSelect = (order: AdminOrder, compact = false) => (
     <select
@@ -619,18 +596,24 @@ export default function OrdersClient() {
       )}
 
       {isModalOpen && selectedOrder && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={orderContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close order details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeModal}
             className="absolute inset-0 bg-black/40"
           />
           <div
-            data-order-dialog="true"
+            ref={orderDialogRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="order-dialog-title"
+            tabIndex={-1}
             className="relative max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
           >
             <div className="flex items-start justify-between gap-4">

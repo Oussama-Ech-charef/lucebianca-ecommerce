@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "@/lib/api";
 import { getCustomerSession } from "@/lib/customer-auth";
+import { sequentialPoll } from "@/lib/sequential-poll";
 import {
   fetchPaymentStatus,
   formatPrice,
@@ -28,13 +29,12 @@ export default function PaymentView({ orderId }: { orderId: string }) {
   const [total, setTotal] = useState<string | null>(null);
   const [attempts, setAttempts] = useState(0);
   const [canRetry, setCanRetry] = useState(false);
-  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const [pollExhausted, setPollExhausted] = useState(false);
+  const pollStop = useRef<(() => void) | null>(null);
 
   const stopPolling = useCallback(() => {
-    if (pollTimer.current) {
-      clearInterval(pollTimer.current);
-      pollTimer.current = null;
-    }
+    pollStop.current?.();
+    pollStop.current = null;
   }, []);
 
   useEffect(() => stopPolling, [stopPolling]);
@@ -42,53 +42,59 @@ export default function PaymentView({ orderId }: { orderId: string }) {
   const pollStatus = useCallback(async () => {
     setPhase("polling");
     setMessage("Waiting for payment confirmation — this updates automatically.");
-    let tries = 0;
+    setAttempts(0);
+    setPollExhausted(false);
     stopPolling();
-    pollTimer.current = setInterval(async () => {
-      tries += 1;
-      setAttempts(tries);
-      try {
-        const res = await fetchPaymentStatus(
-          orderId,
-          lookupToken,
-          getCustomerSession()?.token,
-        );
+    pollStop.current = sequentialPoll({
+      request: (signal) => fetchPaymentStatus(orderId, lookupToken, getCustomerSession()?.token, signal),
+      onAttempt: setAttempts,
+      onResult: (res) => {
         setTotal(res.data.total_amount);
         setCanRetry(res.data.can_retry === true);
         if (res.data.reconciliation_required) {
-          stopPolling();
           setPhase("review");
           setMessage("The store needs to review this payment. Please contact us before trying again.");
+          return true;
         } else if (res.data.payment_status === "paid") {
-          stopPolling();
           setPhase("paid");
+          return true;
         } else if (res.data.payment_status === "failed") {
-          stopPolling();
           setPhase("failed");
           setMessage(
             res.data.can_retry
               ? "The card payment did not complete. You can retry securely below."
               : "This payment cannot be retried. Please contact the store for help.",
           );
+          return true;
         } else if (res.data.status === "cancelled") {
-          stopPolling();
           setPhase("error");
           setMessage("This order was cancelled. Please contact the store if you need help.");
-        } else if (tries >= 40) {
-          // Provider confirmation can lag; keep the order link available.
-          stopPolling();
-          setMessage(
-            "Still pending — confirmation can take a few minutes. Check your order again later.",
-          );
+          return true;
         }
-      } catch (e) {
+        return false;
+      },
+      onError: (e) => {
         if (e instanceof ApiError && e.status === 404) {
-          stopPolling();
           setPhase("error");
           setMessage("Order not found. Check your confirmation link.");
+          return true;
         }
-      }
-    }, 3000);
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setPhase("error");
+          setMessage("Your session has ended. Please sign in again to check this payment.");
+          return true;
+        }
+        return false;
+      },
+      retryDelayMs: (e) => e instanceof ApiError && (e.status === 429 || e.status === 503)
+        ? e.retryAfterMs : null,
+      onExhausted: () => {
+        setPollExhausted(true);
+        setMessage("We could not confirm the payment yet. Check again or view your order later.");
+      },
+      maxAttempts: 40,
+      delayMs: 3000,
+    });
   }, [orderId, lookupToken, stopPolling]);
 
   // Initial status check: already-paid orders skip straight to confirmation.
@@ -97,7 +103,8 @@ export default function PaymentView({ orderId }: { orderId: string }) {
   // error. Without the hint the page stays in "ready" for an explicit click.
   useEffect(() => {
     let cancelled = false;
-    fetchPaymentStatus(orderId, lookupToken, getCustomerSession()?.token)
+    const controller = new AbortController();
+    fetchPaymentStatus(orderId, lookupToken, getCustomerSession()?.token, controller.signal)
       .then((res) => {
         if (cancelled) return;
         setTotal(res.data.total_amount);
@@ -135,8 +142,10 @@ export default function PaymentView({ orderId }: { orderId: string }) {
       });
     return () => {
       cancelled = true;
+      controller.abort();
+      stopPolling();
     };
-  }, [orderId, lookupToken, returnedFromGateway, payHint, pollStatus]);
+  }, [orderId, lookupToken, returnedFromGateway, payHint, pollStatus, stopPolling]);
 
   async function handlePayNow() {
     setPhase("redirecting");
@@ -212,6 +221,11 @@ export default function PaymentView({ orderId }: { orderId: string }) {
           <p role="status" className="text-sm text-neutral-600">
             {message} {attempts > 0 ? `(check ${attempts})` : null}
           </p>
+          {pollExhausted ? (
+            <button type="button" onClick={() => void pollStatus()} className="block text-sm text-neutral-900 underline underline-offset-4">
+              Check payment status again
+            </button>
+          ) : null}
           <Link
             href={confirmationHref}
             className="inline-block rounded-lg border border-neutral-300 px-6 py-3 text-sm font-medium hover:border-neutral-900"

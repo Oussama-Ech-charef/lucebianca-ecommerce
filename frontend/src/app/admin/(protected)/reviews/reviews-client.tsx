@@ -1,13 +1,17 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   adminRequest,
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 
 type Review = {
   id: number;
@@ -33,6 +37,7 @@ type ReviewsResponse = {
 };
 
 export default function ReviewsClient() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,31 +55,26 @@ export default function ReviewsClient() {
 
   // Bumped by mutation handlers to refetch with the same page/filter.
   const [reloadKey, setReloadKey] = useState(0);
+  const bulk = useBulkDelete({ scope: `${filter}-${page}`, label: "reviews", path: "/api/admin/reviews",
+    items: reviews.map((review) => ({ id: review.id, label: `#${review.id} · ${review.product_name} · ${review.user_name ?? "Customer"}` })),
+    onFinished: () => setReloadKey((key) => key + 1) });
 
   const isViewOpen = viewReview !== null;
+  const reviewContainerRef = useRef<HTMLDivElement | null>(null);
+  const reviewDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isViewOpen,
+    onClose: closeView,
+    containerRef: reviewContainerRef,
+    dialogRef: reviewDialogRef,
+  });
   function openView(review: Review) {
     setViewReview(review);
   }
   function closeView() {
     setViewReview(null);
   }
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isViewOpen) closeView();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isViewOpen]);
-  useEffect(() => {
-    if (isViewOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isViewOpen]);
 
   // Data loads inline in the effect with state updates confined to promise
   // continuations (react-hooks/set-state-in-effect). A missing session here
@@ -180,7 +180,7 @@ export default function ReviewsClient() {
   }
 
   async function deleteReview(id: number) {
-    if (!confirm("Delete this review permanently?")) return;
+    if (!(await confirmAction("Delete this review permanently?"))) return;
 
     const session = requireSession();
     if (session === null) return;
@@ -223,6 +223,8 @@ export default function ReviewsClient() {
   return (
     <div className="p-6">
       <h1 className="mb-6 text-2xl font-semibold">Reviews</h1>
+
+      <BulkToolbar bulk={bulk} mobileClass="" />
 
       <div className="mb-4 flex gap-2">
         <button
@@ -268,6 +270,7 @@ export default function ReviewsClient() {
                 className="rounded-lg border border-neutral-200 p-4"
               >
                 <div className="mb-2 flex items-start justify-between">
+                  <BulkCheckbox bulk={bulk} id={review.id} label={`review #${review.id} for ${review.product_name}`} />
                   <div>
                     <p className="font-medium">{review.product_name}</p>
                     <p className="text-sm text-neutral-600">
@@ -367,17 +370,29 @@ export default function ReviewsClient() {
       )}
 
       {isViewOpen && viewReview && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={reviewContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close review details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeView}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <div
+            ref={reviewDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="review-dialog-title"
+            tabIndex={-1}
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-serif text-lg">{viewReview.product_name}</h2>
+                <h2 id="review-dialog-title" className="font-serif text-lg">{viewReview.product_name}</h2>
                 <p className="mt-1 text-sm text-neutral-500">
                   Customer: {viewReview.user_name || "Guest"}
                 </p>

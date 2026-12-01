@@ -8,24 +8,13 @@ import ProductCard from "./shop/product-card";
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  // New Arrivals: newest 8 active products (paginated endpoint would also work,
-  // but dedicated helper keeps intent clear and avoids fetching extra data).
-  let newArrivals: ShopProduct[] = [];
-  try {
-    const response = await fetchNewArrivals(8);
-    newArrivals = response.data;
-  } catch {
-    newArrivals = [];
-  }
-
-  // Special Offers: active products with valid sale_price (< base_price, > 0)
-  let specialOffers: ShopProduct[] = [];
-  try {
-    const response = await fetchSpecialOffers(8);
-    specialOffers = response.data;
-  } catch {
-    specialOffers = [];
-  }
+  // Both catalog sections are independent; one failure must not hide the other.
+  const [arrivalsResult, offersResult] = await Promise.allSettled([
+    fetchNewArrivals(8),
+    fetchSpecialOffers(8),
+  ]);
+  const newArrivals = arrivalsResult.status === "fulfilled" ? arrivalsResult.value.data : [];
+  const specialOffers = offersResult.status === "fulfilled" ? offersResult.value.data : [];
 
   return (
     <>

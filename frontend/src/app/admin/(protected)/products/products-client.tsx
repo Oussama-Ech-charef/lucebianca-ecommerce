@@ -1,6 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 
@@ -9,6 +12,8 @@ import {
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
+import { useModalDialog } from "@/lib/use-modal-dialog";
+import { API_URL } from "@/lib/config";
 
 type Product = {
   id: number;
@@ -32,10 +37,14 @@ type ProductsResponse = {
 };
 
 export default function ProductsClient() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
+  const deleteInFlight = useRef(false);
   const [page, setPage] = useState(1);
   const [meta, setMeta] = useState<ProductsResponse["meta"] | null>(null);
   const [viewProduct, setViewProduct] = useState<Product | null>(null);
@@ -53,9 +62,16 @@ export default function ProductsClient() {
   // Bumped by mutation handlers to refetch with the same page.
   const [reloadKey, setReloadKey] = useState(0);
   const [categoriesMap, setCategoriesMap] = useState<Record<number, string>>({});
+  const bulk = useBulkDelete({ scope: String(page), label: "products", path: "/api/admin/products",
+    items: products.map((product) => ({ id: product.id, label: `${product.name} (/${product.slug})` })),
+    warning: "Products linked to orders cannot be deleted; deactivate them instead.",
+    onFinished: (removed) => {
+      if (products.length > 0 && removed.length === products.length && page > 1) setPage((current) => current - 1);
+      else setReloadKey((key) => key + 1);
+    } });
 
   useEffect(() => {
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/categories`)
+    fetch(`${API_URL}/api/categories`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (data && Array.isArray(data.data)) {
@@ -70,6 +86,15 @@ export default function ProductsClient() {
   }, []);
 
   const isViewOpen = viewProduct !== null;
+  const productContainerRef = useRef<HTMLDivElement | null>(null);
+  const productDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isViewOpen,
+    onClose: closeView,
+    containerRef: productContainerRef,
+    dialogRef: productDialogRef,
+  });
   function openView(product: Product) {
     setViewProduct(product);
     setViewDetail(null);
@@ -98,27 +123,6 @@ export default function ProductsClient() {
     setViewProduct(null);
     setViewDetail(null);
   }
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isViewOpen) closeView();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isViewOpen]);
-  useEffect(() => {
-    if (isViewOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isViewOpen]);
-
-  // Data loads inline in the effect with state updates confined to promise
-  // continuations (react-hooks/set-state-in-effect). A missing session here
-  // needs no local handling — the admin shell already redirects to login.
   useEffect(() => {
     const session = getAdminSession();
     if (session === null) {
@@ -191,9 +195,11 @@ export default function ProductsClient() {
   }
 
   async function deleteProduct(productId: number, productName: string) {
-    if (!confirm(`Delete "${productName}"? This cannot be undone.`)) {
+    if (deleteInFlight.current) return;
+    if (!(await confirmAction(`Delete "${productName}"? This cannot be undone.`))) {
       return;
     }
+    if (deleteInFlight.current) return;
 
     const session = getAdminSession();
     if (session === null) {
@@ -202,6 +208,9 @@ export default function ProductsClient() {
       return;
     }
 
+    deleteInFlight.current = true;
+    setDeletingId(productId);
+    setDeleteError(null);
     try {
       const response = await adminRequest(
         `/api/admin/products/${productId}`,
@@ -216,14 +225,23 @@ export default function ProductsClient() {
       }
 
       if (response.ok) {
-        setReloadKey((key) => key + 1);
+        if (products.length === 1 && page > 1) setPage((current) => current - 1);
+        else setReloadKey((key) => key + 1);
       } else if (response.status === 409) {
-        alert(
-          "This product has been ordered and cannot be deleted. Deactivate it instead."
-        );
+        setDeleteError("This product has been ordered and cannot be deleted. Deactivate it instead.");
+      } else if (response.status === 404) {
+        setDeleteError("This product no longer exists. The list has been refreshed.");
+        setReloadKey((key) => key + 1);
+      } else if (response.status === 403) {
+        setDeleteError("Could not authorize this action. Refresh the page and try again.");
+      } else {
+        setDeleteError("Could not confirm whether the product was deleted. Refresh the list and check before retrying.");
       }
-    } catch (err) {
-      console.error("Failed to delete product", err);
+    } catch {
+      setDeleteError("Could not reach the server. Refresh the list and check whether the product was deleted before retrying.");
+    } finally {
+      deleteInFlight.current = false;
+      setDeletingId(null);
     }
   }
 
@@ -255,6 +273,16 @@ export default function ProductsClient() {
         </Link>
       </div>
 
+      {deleteError && (
+        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+          <p>{deleteError}</p>
+          <button type="button" onClick={() => { setDeleteError(null); setReloadKey((key) => key + 1); }}
+            className="mt-2 font-medium underline underline-offset-4">Refresh list</button>
+        </div>
+      )}
+
+      <BulkToolbar bulk={bulk} />
+
       {products.length === 0 ? (
         <p className="text-sm text-neutral-500">No products found.</p>
       ) : (
@@ -267,6 +295,7 @@ export default function ProductsClient() {
                   <th className="px-4 py-3 font-medium">Price</th>
                   <th className="px-4 py-3 font-medium">Status</th>
                   <th className="px-4 py-3 font-medium">Actions</th>
+                  <th scope="col" className="px-4 py-2 text-right"><BulkSelectAll bulk={bulk} /></th>
                 </tr>
               </thead>
               <tbody>
@@ -325,12 +354,14 @@ export default function ProductsClient() {
                         </button>
                         <button
                           onClick={() => deleteProduct(product.id, product.name)}
-                          className="whitespace-nowrap text-red-600 hover:underline"
+                          disabled={deletingId !== null}
+                          className="whitespace-nowrap text-red-600 hover:underline disabled:opacity-50"
                         >
-                          Delete
+                          {deletingId === product.id ? "Deleting…" : "Delete"}
                         </button>
                       </div>
                     </td>
+                    <td className="px-4 py-3 text-right"><BulkCheckbox bulk={bulk} id={product.id} label={`${product.name} /${product.slug}`} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -344,6 +375,7 @@ export default function ProductsClient() {
                 className="rounded-lg border border-neutral-200 bg-white p-4"
               >
                 <div className="flex items-start justify-between gap-3">
+                  <BulkCheckbox bulk={bulk} id={product.id} label={`${product.name} /${product.slug}`} />
                   <div className="min-w-0">
                     <p className="font-medium leading-tight">{product.name}</p>
                     <p className="mt-1 break-all text-xs text-neutral-500">
@@ -391,9 +423,10 @@ export default function ProductsClient() {
                   </button>
                   <button
                     onClick={() => deleteProduct(product.id, product.name)}
-                    className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700"
+                    disabled={deletingId !== null}
+                    className="rounded-md bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-700 disabled:opacity-50"
                   >
-                    Delete
+                    {deletingId === product.id ? "Deleting…" : "Delete"}
                   </button>
                 </div>
               </div>
@@ -427,17 +460,29 @@ export default function ProductsClient() {
       )}
 
       {isViewOpen && viewProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={productContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close product details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeView}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <div
+            ref={productDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-dialog-title"
+            tabIndex={-1}
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-serif text-xl">{viewDetail?.name ?? viewProduct.name}</h2>
+                <h2 id="product-dialog-title" className="font-serif text-xl">{viewDetail?.name ?? viewProduct.name}</h2>
                 <p className="mt-1 break-all text-sm text-neutral-500">/{viewDetail?.slug ?? viewProduct.slug}</p>
               </div>
               <button

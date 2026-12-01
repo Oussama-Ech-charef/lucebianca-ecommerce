@@ -1,10 +1,14 @@
+"use client";
+
 import Image from "next/image";
 import Link from "next/link";
+import { useState } from "react";
 
 import { formatPrice } from "@/lib/storefront";
 import type { ShopProduct } from "@/lib/types";
 
 export default function ProductCard({ product }: { product: ShopProduct }) {
+  const [imageFailed, setImageFailed] = useState(false);
   const mainImage =
     product.images.find((image) => image.is_main === 1) ?? product.images[0];
 
@@ -13,7 +17,7 @@ export default function ProductCard({ product }: { product: ShopProduct }) {
   return (
     <Link href={`/product/${product.slug}`} className="group block">
       <div className="aspect-square w-full overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 relative">
-        {mainImage ? (
+        {mainImage && !imageFailed ? (
           <Image
             src={mainImage.image_url}
             alt={product.name}
@@ -21,9 +25,14 @@ export default function ProductCard({ product }: { product: ShopProduct }) {
             height={800}
             sizes="(min-width: 1024px) 25vw, (min-width: 640px) 33vw, 90vw"
             className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            onError={() => setImageFailed(true)}
           />
         ) : (
-          <div className="flex h-full w-full items-center justify-center font-serif text-4xl text-neutral-300">
+          <div
+            role="img"
+            aria-label={`Image unavailable for ${product.name}`}
+            className="flex h-full w-full items-center justify-center font-serif text-4xl text-neutral-300"
+          >
             {product.name.charAt(0)}
           </div>
         )}

@@ -1,13 +1,17 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   adminRequest,
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 
 type Message = {
   id: number;
@@ -29,6 +33,7 @@ type MessagesResponse = {
 };
 
 export default function MessagesClient() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -46,31 +51,26 @@ export default function MessagesClient() {
 
   // Bumped by mutation handlers to refetch with the same page/filter.
   const [reloadKey, setReloadKey] = useState(0);
+  const bulk = useBulkDelete({ scope: `${filter}-${page}`, label: "messages", path: "/api/admin/messages",
+    items: messages.map((message) => ({ id: message.id, label: `#${message.id} · ${message.name}` })),
+    onFinished: () => setReloadKey((key) => key + 1) });
 
   const isViewOpen = viewMessage !== null;
+  const messageContainerRef = useRef<HTMLDivElement | null>(null);
+  const messageDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isViewOpen,
+    onClose: closeView,
+    containerRef: messageContainerRef,
+    dialogRef: messageDialogRef,
+  });
   function openView(message: Message) {
     setViewMessage(message);
   }
   function closeView() {
     setViewMessage(null);
   }
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isViewOpen) closeView();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isViewOpen]);
-  useEffect(() => {
-    if (isViewOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isViewOpen]);
 
   // Data loads inline in the effect with state updates confined to promise
   // continuations (react-hooks/set-state-in-effect). A missing session here
@@ -145,7 +145,7 @@ export default function MessagesClient() {
   }
 
   async function deleteMessage(id: number) {
-    if (!confirm("Delete this message permanently?")) return;
+    if (!(await confirmAction("Delete this message permanently?"))) return;
 
     const session = getAdminSession();
     if (session === null) {
@@ -192,6 +192,8 @@ export default function MessagesClient() {
   return (
     <div className="p-6">
       <h1 className="mb-6 text-2xl font-semibold">Contact Messages</h1>
+
+      <BulkToolbar bulk={bulk} mobileClass="" />
 
       <div className="mb-4 flex gap-2">
         <button
@@ -241,6 +243,7 @@ export default function MessagesClient() {
                 }`}
               >
                 <div className="mb-2 flex items-start justify-between">
+                  <BulkCheckbox bulk={bulk} id={message.id} label={`message #${message.id} from ${message.name}`} />
                   <div>
                     <p className="font-medium">{message.name}</p>
                     <p className="text-sm text-neutral-600">{message.email}</p>
@@ -320,17 +323,29 @@ export default function MessagesClient() {
       )}
 
       {isViewOpen && viewMessage && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={messageContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close message details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeView}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <div
+            ref={messageDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="message-dialog-title"
+            tabIndex={-1}
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-serif text-xl">{viewMessage.name}</h2>
+                <h2 id="message-dialog-title" className="font-serif text-xl">{viewMessage.name}</h2>
                 <p className="mt-1 break-all text-sm text-neutral-500">{viewMessage.email}</p>
               </div>
               <button

@@ -1,13 +1,18 @@
 "use client";
 
+import { useActionDialog } from "@/components/action-dialog";
+import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   adminRequest,
   clearAdminSession,
   getAdminSession,
 } from "@/lib/admin";
+import { useModalDialog } from "@/lib/use-modal-dialog";
+import { api } from "@/lib/api";
 
 type Category = {
   id: number;
@@ -29,6 +34,7 @@ type Color = {
 };
 
 export default function CategoriesClient() {
+  const { confirmAction, showNotice } = useActionDialog();
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<"categories" | "sizes" | "colors">("categories");
 
@@ -42,6 +48,8 @@ export default function CategoriesClient() {
   const [submitting, setSubmitting] = useState(false);
   const [viewCategory, setViewCategory] = useState<Category | null>(null);
   const [viewProducts, setViewProducts] = useState<{ name: string; slug: string }[] | null>(null);
+  const [viewProductsError, setViewProductsError] = useState<string | null>(null);
+  const viewRequest = useRef<AbortController | null>(null);
 
   const [sizes, setSizes] = useState<Size[]>([]);
   const [colors, setColors] = useState<Color[]>([]);
@@ -62,45 +70,50 @@ export default function CategoriesClient() {
   }
 
   const isViewOpen = viewCategory !== null;
+  const categoryContainerRef = useRef<HTMLDivElement | null>(null);
+  const categoryDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLDivElement>({
+    open: isViewOpen,
+    onClose: closeView,
+    containerRef: categoryContainerRef,
+    dialogRef: categoryDialogRef,
+  });
+
+  function loadViewProducts(category: Category) {
+    viewRequest.current?.abort();
+    const controller = new AbortController();
+    viewRequest.current = controller;
+    setViewProducts(null);
+    setViewProductsError(null);
+    api<{ data: { name: string; slug: string }[] }>(
+      `/api/products?category=${encodeURIComponent(category.slug)}&per_page=20`,
+      { signal: controller.signal },
+    )
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(data.data)) throw new Error("Invalid product response");
+        setViewProducts(data.data.map((p) => ({ name: p.name, slug: p.slug })));
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setViewProductsError("Could not load products in this category.");
+      });
+  }
 
   function openView(category: Category) {
     setViewCategory(category);
-    setViewProducts(null);
-    fetch(`${process.env.NEXT_PUBLIC_API_URL}/api/products?category=${encodeURIComponent(category.slug)}&per_page=20`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data && Array.isArray(data.data)) {
-          setViewProducts(
-            data.data.map((p: { name: string; slug: string }) => ({ name: p.name, slug: p.slug }))
-          );
-        }
-      })
-      .catch(() => {});
+    loadViewProducts(category);
   }
 
   function closeView() {
+    viewRequest.current?.abort();
+    viewRequest.current = null;
     setViewCategory(null);
     setViewProducts(null);
+    setViewProductsError(null);
   }
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape" && isViewOpen) closeView();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isViewOpen]);
-
-  useEffect(() => {
-    if (isViewOpen) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-    return () => {
-      document.body.style.overflow = "";
-    };
-  }, [isViewOpen]);
+  useEffect(() => () => viewRequest.current?.abort(), []);
 
   useEffect(() => {
     fetchCategories();
@@ -235,7 +248,7 @@ export default function CategoriesClient() {
       } else {
         const data = await response.json().catch(() => null);
         const msg = data?.errors?.name || data?.error || "Failed to save category";
-        alert(msg);
+        await showNotice(String(msg));
       }
     } catch (err) {
       console.error("Failed to save category", err);
@@ -245,7 +258,7 @@ export default function CategoriesClient() {
   }
 
   async function deleteCategory(id: number, name: string) {
-    if (!confirm(`Delete "${name}"? Products in this category will be uncategorized.`)) {
+    if (!(await confirmAction(`Delete "${name}"? Products in this category will be uncategorized.`))) {
       return;
     }
 
@@ -315,7 +328,7 @@ export default function CategoriesClient() {
   }
 
   async function handleDeleteSize(id: number, name: string) {
-    if (!confirm(`Delete size "${name}"?`)) return;
+    if (!(await confirmAction(`Delete size "${name}"?`))) return;
     const session = getAdminSession();
     if (session === null) {
       handleSessionExpired();
@@ -385,7 +398,7 @@ export default function CategoriesClient() {
   }
 
   async function handleDeleteColor(id: number, name: string) {
-    if (!confirm(`Delete color "${name}"?`)) return;
+    if (!(await confirmAction(`Delete color "${name}"?`))) return;
     const session = getAdminSession();
     if (session === null) {
       handleSessionExpired();
@@ -419,6 +432,16 @@ export default function CategoriesClient() {
 
   const inputClass =
     "w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
+  const categoryBulk = useBulkDelete({ label: "categories", path: "/api/admin/categories",
+    items: categories.map((category) => ({ id: category.id, label: category.name })),
+    warning: "Products in deleted categories will be uncategorized.",
+    onFinished: (removed) => { if (editId !== null && removed.includes(editId)) cancelForm(); void fetchCategories(); } });
+  const sizeBulk = useBulkDelete({ label: "sizes", path: "/api/admin/sizes",
+    items: sizes.map((size) => ({ id: size.id, label: size.name })), warning: "Sizes used by variants cannot be deleted.",
+    onFinished: () => { void fetchSizes(); } });
+  const colorBulk = useBulkDelete({ label: "colors", path: "/api/admin/colors",
+    items: colors.map((color) => ({ id: color.id, label: color.name })), warning: "Colors used by variants cannot be deleted.",
+    onFinished: () => { void fetchColors(); } });
 
   return (
     <div className="p-6">
@@ -521,6 +544,8 @@ export default function CategoriesClient() {
             </div>
           )}
 
+          <BulkToolbar bulk={categoryBulk} />
+
           {loading ? (
             <p className="text-sm text-neutral-500">Loading categories...</p>
           ) : error ? (
@@ -536,6 +561,7 @@ export default function CategoriesClient() {
                       <th className="px-4 py-3 font-medium">Name</th>
                       <th className="px-4 py-3 font-medium">Slug</th>
                       <th className="px-4 py-3 font-medium">Actions</th>
+                      <th scope="col" className="px-4 py-2 text-right"><BulkSelectAll bulk={categoryBulk} /></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -565,6 +591,7 @@ export default function CategoriesClient() {
                             </button>
                           </div>
                         </td>
+                        <td className="px-4 py-3 text-right"><BulkCheckbox bulk={categoryBulk} id={category.id} label={`category ${category.name}`} /></td>
                       </tr>
                     ))}
                   </tbody>
@@ -577,6 +604,7 @@ export default function CategoriesClient() {
                     key={category.id}
                     className="rounded-lg border border-neutral-200 bg-white p-4"
                   >
+                    <BulkCheckbox bulk={categoryBulk} id={category.id} label={`category ${category.name}`} />
                     <p className="font-medium leading-tight">{category.name}</p>
                     <p className="mt-1 break-all text-sm text-neutral-500">/{category.slug}</p>
                     <p className="mt-2 text-xs text-neutral-500">
@@ -639,6 +667,7 @@ export default function CategoriesClient() {
           )}
 
           <div className="mt-6">
+            <BulkToolbar bulk={sizeBulk} />
             {sizesLoading ? (
               <p className="text-sm text-neutral-500">Loading sizes…</p>
             ) : sizes.length === 0 ? (
@@ -652,6 +681,7 @@ export default function CategoriesClient() {
                         <th className="px-4 py-3 font-medium">Name</th>
                         <th className="px-4 py-3 font-medium">Created</th>
                         <th className="px-4 py-3 font-medium">Actions</th>
+                        <th scope="col" className="px-4 py-2 text-right"><BulkSelectAll bulk={sizeBulk} /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -669,6 +699,7 @@ export default function CategoriesClient() {
                               Delete
                             </button>
                           </td>
+                          <td className="px-4 py-3 text-right"><BulkCheckbox bulk={sizeBulk} id={size.id} label={`size ${size.name}`} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -677,6 +708,7 @@ export default function CategoriesClient() {
                 <div className="grid gap-3 md:hidden">
                   {sizes.map((size) => (
                     <div key={size.id} className="flex items-center justify-between rounded-lg border border-neutral-200 bg-white p-4">
+                      <BulkCheckbox bulk={sizeBulk} id={size.id} label={`size ${size.name}`} />
                       <div>
                         <p className="font-medium">{size.name}</p>
                         <p className="text-xs text-neutral-500">{new Date(size.created_at).toLocaleDateString()}</p>
@@ -725,6 +757,7 @@ export default function CategoriesClient() {
           )}
 
           <div className="mt-6">
+            <BulkToolbar bulk={colorBulk} />
             {colorsLoading ? (
               <p className="text-sm text-neutral-500">Loading colors…</p>
             ) : colors.length === 0 ? (
@@ -738,6 +771,7 @@ export default function CategoriesClient() {
                         <th className="px-4 py-3 font-medium">Name</th>
                         <th className="px-4 py-3 font-medium">Created</th>
                         <th className="px-4 py-3 font-medium">Actions</th>
+                        <th scope="col" className="px-4 py-2 text-right"><BulkSelectAll bulk={colorBulk} /></th>
                       </tr>
                     </thead>
                     <tbody>
@@ -755,6 +789,7 @@ export default function CategoriesClient() {
                               Delete
                             </button>
                           </td>
+                          <td className="px-4 py-3 text-right"><BulkCheckbox bulk={colorBulk} id={color.id} label={`color ${color.name}`} /></td>
                         </tr>
                       ))}
                     </tbody>
@@ -763,6 +798,7 @@ export default function CategoriesClient() {
                 <div className="grid gap-3 md:hidden">
                   {colors.map((color) => (
                     <div key={color.id} className="flex items-center justify-between rounded-lg border border-neutral-200 bg-white p-4">
+                      <BulkCheckbox bulk={colorBulk} id={color.id} label={`color ${color.name}`} />
                       <div>
                         <p className="font-medium">{color.name}</p>
                         <p className="text-xs text-neutral-500">{new Date(color.created_at).toLocaleDateString()}</p>
@@ -783,17 +819,29 @@ export default function CategoriesClient() {
       )}
 
       {isViewOpen && viewCategory && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div
+          ref={categoryContainerRef}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+        >
           <button
             type="button"
             aria-label="Close category details"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={closeView}
             className="absolute inset-0 bg-black/40"
           />
-          <div className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl">
+          <div
+            ref={categoryDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="category-dialog-title"
+            tabIndex={-1}
+            className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-xl bg-white p-6 shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="font-serif text-xl">{viewCategory.name}</h2>
+                <h2 id="category-dialog-title" className="font-serif text-xl">{viewCategory.name}</h2>
                 <p className="mt-1 break-all text-sm text-neutral-500">/{viewCategory.slug}</p>
               </div>
               <button
@@ -819,7 +867,13 @@ export default function CategoriesClient() {
             </dl>
             <div className="mt-6">
               <h3 className="text-sm font-medium">Products in this category</h3>
-              {viewProducts === null ? (
+              {viewProductsError ? (
+                <div role="alert" className="mt-2 text-sm text-red-700">
+                  <p>{viewProductsError}</p>
+                  <button type="button" onClick={() => loadViewProducts(viewCategory)}
+                    className="mt-2 font-medium underline underline-offset-4">Retry loading products</button>
+                </div>
+              ) : viewProducts === null ? (
                 <p className="mt-2 text-sm text-neutral-500">Loading…</p>
               ) : viewProducts.length === 0 ? (
                 <p className="mt-2 text-sm text-neutral-500">No products in this category.</p>
