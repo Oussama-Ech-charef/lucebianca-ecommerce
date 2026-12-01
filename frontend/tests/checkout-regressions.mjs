@@ -78,7 +78,7 @@ async function scenario(name, action, options = {}) {
       body: JSON.stringify(body) });
     if (request.method() === "OPTIONS") return respond({});
     if (url.pathname === "/api/csrf-token") return respond({ csrf_token: "synthetic-csrf" });
-    if (url.pathname === "/api/settings/public") return respond({ data: { shipping_cost: "999.00", payment_cod_enabled: "1",
+    if (url.pathname === "/api/settings/public") return respond({ data: { shipping_cities: JSON.stringify([{ city: "Test city", cost: "10.00" }]), payment_cod_enabled: "1",
       payment_whatsapp_enabled: "1", payment_card_enabled: "1", whatsapp_number: state.whatsappNumber } });
     if (url.pathname === "/api/payments/config") return respond({ data: { provider: "stripe", card_enabled: true, card_configured: true, card_available: true } });
     if (url.pathname === "/api/account") return respond({ error: "Your session has ended." }, 401);
@@ -115,6 +115,7 @@ async function scenario(name, action, options = {}) {
   try {
     await page.goto(`${base}/checkout`);
     await page.getByRole("heading", { name: "Checkout", exact: true }).waitFor();
+    await page.getByLabel("City", { exact: true }).selectOption({ label: "Test city" });
     await until(async () => options.signedIn
       ? await page.getByRole("alert").filter({ hasText: "Your session has ended" }).count() > 0
       : await page.getByRole("button", { name: "Place order — pay on delivery", exact: true }).isEnabled(), "Checkout did not finish loading the synthetic quote.");
@@ -126,7 +127,7 @@ async function scenario(name, action, options = {}) {
 }
 async function fill(page) {
   for (const [label, value] of [["Full name", "Synthetic buyer"], ["Phone", "0600000000"], ["Email", "buyer@example.test"],
-    ["Shipping address", "Synthetic test address"], ["City", "Test city"], ["Postal code", "00000"]]) {
+    ["Shipping address", "Synthetic test address"], ["Postal code", "00000"]]) {
     await page.getByLabel(label, { exact: true }).fill(value);
   }
 }
