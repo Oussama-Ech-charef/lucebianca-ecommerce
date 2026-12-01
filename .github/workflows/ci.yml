@@ -92,6 +92,8 @@ jobs:
         run: npm ci
       - name: Audit locked frontend dependencies
         run: npm audit --package-lock-only --audit-level=high
+      - name: Generate Next.js route types
+        run: npx next typegen
       - name: Type-check
         run: npx tsc --noEmit --incremental false
       - name: Lint
