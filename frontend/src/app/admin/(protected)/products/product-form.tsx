@@ -699,26 +699,33 @@ export default function ProductForm({ productId }: ProductFormProps) {
   }
 
   const inputClass =
-    "w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
+    "w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 transition-colors focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900/15";
   const labelClass = "mb-1.5 block text-sm font-medium text-neutral-700";
+  const cardClass = "rounded-xl border border-neutral-200 bg-white p-5 sm:p-6 shadow-xs";
 
   return (
-    <div className="p-6">
-      <div className="mb-6">
-        <Link
-          href="/admin/products"
-          className="text-sm text-blue-600 hover:underline"
-        >
-          ← Back to Products
-        </Link>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <Link
+            href="/admin/products"
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-neutral-500 transition-colors hover:text-neutral-900"
+          >
+            ← Back to Products
+          </Link>
+          <h1 className="mt-2 font-serif text-2xl font-medium tracking-tight text-neutral-900 sm:text-3xl">
+            {isEdit ? "Edit Product" : "New Product"}
+          </h1>
+          <p className="mt-1 text-sm text-neutral-500">
+            {isEdit
+              ? "Update product details, media, pricing, and variants."
+              : "Create a new catalog product with pricing, SEO metadata, and initial variants."}
+          </p>
+        </div>
       </div>
 
-      <h1 className="mb-6 text-2xl font-semibold">
-        {isEdit ? "Edit Product" : "New Product"}
-      </h1>
-
       {error && (
-        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
           {stockConflictId !== null ? <button type="button" onClick={() => window.location.reload()}
             className="mt-2 block font-medium underline underline-offset-4">Reload current stock</button> : null}
@@ -726,663 +733,730 @@ export default function ProductForm({ productId }: ProductFormProps) {
       )}
 
       {optionErrors.length > 0 && (
-        <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+        <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           Could not load {optionErrors.join(", ")}. Some product options may be unavailable.
           <button type="button" onClick={() => setOptionRetry((current) => current + 1)}
             className="mt-2 block font-medium underline underline-offset-4">Retry loading options</button>
         </div>
       )}
 
-      <form onSubmit={handleSubmit} className="max-w-3xl space-y-6">
-        <div>
-          <label htmlFor="name" className={labelClass}>
-            Product Name *
-          </label>
-          <input
-            id="name"
-            maxLength={150}
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            className={inputClass}
-            required
-          />
-          {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name}</p>}
-        </div>
-
-        <div>
-          <label htmlFor="slug" className={labelClass}>
-            Slug (leave empty to auto-generate)
-          </label>
-          <input
-            id="slug"
-            maxLength={180}
-            type="text"
-            value={slug}
-            onChange={(e) => setSlug(e.target.value)}
-            className={inputClass}
-          />
-          {errors.slug && <p className="mt-1 text-xs text-red-600">{errors.slug}</p>}
-        </div>
-
-        <div>
-          <label htmlFor="description" className={labelClass}>
-            Description
-          </label>
-          <textarea
-            id="description"
-            rows={4}
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className={inputClass}
-          />
-        </div>
-
-        <div className="grid grid-cols-2 gap-4">
-          <div>
-            <label htmlFor="base_price" className={labelClass}>
-              Base Price (MAD) *
-            </label>
-            <input
-              id="base_price"
-              type="text"
-              value={basePrice}
-              onChange={(e) => setBasePrice(e.target.value)}
-              className={inputClass}
-              required
-            />
-            {errors.base_price && (
-              <p className="mt-1 text-xs text-red-600">{errors.base_price}</p>
-            )}
-          </div>
-
-          <div>
-            <label htmlFor="sale_price" className={labelClass}>
-              Sale Price (MAD) <span className="text-neutral-400 text-sm">(optional)</span>
-            </label>
-            <input
-              id="sale_price"
-              type="text"
-              value={salePrice}
-              onChange={(e) => setSalePrice(e.target.value)}
-              className={inputClass}
-              placeholder="Must be less than base price"
-            />
-            {errors.sale_price && (
-              <p className="mt-1 text-xs text-red-600">{errors.sale_price}</p>
-            )}
-            <p className="mt-1 text-xs text-neutral-500">
-              Must be greater than 0 and less than base price
-            </p>
-          </div>
-        </div>
-
-        <div>
-          <label htmlFor="category_id" className={labelClass}>
-            Category
-          </label>
-          <select
-            id="category_id"
-            value={categoryId}
-            onChange={(e) => setCategoryId(e.target.value)}
-            className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
-          >
-            <option value="">No category</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </select>
-          {errors.category_id && (
-            <p className="mt-1 text-xs text-red-600">{errors.category_id}</p>
-          )}
-        </div>
-
-        <div>
-          <label htmlFor="meta_title" className={labelClass}>
-            Meta Title *
-          </label>
-          <input
-            id="meta_title"
-            maxLength={160}
-            type="text"
-            value={metaTitle}
-            onChange={(e) => setMetaTitle(e.target.value)}
-            className={inputClass}
-            required
-          />
-          {errors.meta_title && (
-            <p className="mt-1 text-xs text-red-600">{errors.meta_title}</p>
-          )}
-        </div>
-
-        <div>
-          <label htmlFor="meta_description" className={labelClass}>
-            Meta Description *
-          </label>
-          <textarea
-            id="meta_description"
-            maxLength={320}
-            rows={2}
-            value={metaDescription}
-            onChange={(e) => setMetaDescription(e.target.value)}
-            className={inputClass}
-            required
-          />
-          {errors.meta_description && (
-            <p className="mt-1 text-xs text-red-600">{errors.meta_description}</p>
-          )}
-        </div>
-
-        <div>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-              className="h-4 w-4"
-            />
-            <span className="text-sm font-medium">Active</span>
-          </label>
-        </div>
-
-        {/* Images — upload after product exists; backend uses multipart POST /api/admin/products/{id}/images */}
-        <div>
-          <h2 className="text-lg font-medium">Images</h2>
-          <p className="mt-1 text-xs text-neutral-500">
-            JPEG, PNG, WebP, GIF — max 5 MB per image. First upload becomes the main image if none exists.
-          </p>
-
-          {!isEdit ? (
-            <div className="mt-3 rounded-lg border border-dashed border-neutral-300 bg-neutral-50 p-6 text-center">
-              <p className="text-sm font-medium text-neutral-700">Save the product first</p>
-              <p className="mt-1 text-xs text-neutral-500">
-                Product images can be uploaded after the product is created.
-              </p>
-              <div className="mt-4">
-                <label
-                  htmlFor="images-disabled"
-                  className="inline-flex cursor-not-allowed items-center rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm text-neutral-400"
-                >
-                  Choose images
-                </label>
-                <input
-                  id="images-disabled"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
-                  multiple
-                  disabled
-                  className="hidden"
-                />
+      <form onSubmit={handleSubmit} className="space-y-6">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          {/* Main column */}
+          <div className="space-y-6 lg:col-span-2">
+            {/* General details */}
+            <section className={cardClass}>
+              <div className="mb-5 border-b border-neutral-100 pb-3">
+                <h2 className="text-base font-semibold text-neutral-900">General Information</h2>
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  Core product title, URL slug, and storefront description.
+                </p>
               </div>
-            </div>
-          ) : (
-            <div className="mt-3 space-y-4 rounded-lg border border-neutral-200 p-4">
-              {/* Existing product images */}
-              {existingImages.length > 0 && (
+              <div className="space-y-4">
                 <div>
-                  <p className="mb-2 text-sm font-medium text-neutral-700">
-                    Existing images ({existingImages.length})
-                  </p>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {existingImages.map((img) => (
-                      <div
-                        key={img.id}
-                        className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white"
-                      >
-                        <ProductThumbnail
-                          src={img.image_url}
-                          alt="Product image"
-                          fallbackText={name.charAt(0) || "L"}
-                          width={512}
-                          height={128}
-                          imageClassName="h-32 w-full object-cover"
-                          fallbackClassName="flex h-32 w-full items-center justify-center bg-neutral-100 font-serif text-3xl text-neutral-300"
-                        />
-                        <div className="flex items-center justify-between px-2 py-1.5">
-                          <span className="text-xs text-neutral-600">Order: {img.sort_order}</span>
-                          {img.is_main === 1 && (
-                            <span className="rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-white">
-                              Main
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                  <label htmlFor="name" className={labelClass}>
+                    Product Name *
+                  </label>
+                  <input
+                    id="name"
+                    maxLength={150}
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    className={inputClass}
+                    placeholder="e.g., Silk Embroidered Caftan"
+                    required
+                  />
+                  {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name}</p>}
                 </div>
-              )}
-              {existingImages.length === 0 && (
-                <p className="text-sm text-neutral-500">No images yet. Add some below.</p>
-              )}
 
-              <MediaLibrary productId={productId!} onAttached={setExistingImages} />
+                <div>
+                  <label htmlFor="slug" className={labelClass}>
+                    Slug <span className="font-normal text-neutral-400">(leave empty to auto-generate)</span>
+                  </label>
+                  <input
+                    id="slug"
+                    maxLength={180}
+                    type="text"
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                    className={inputClass}
+                    placeholder="silk-embroidered-caftan"
+                  />
+                  {errors.slug && <p className="mt-1 text-xs text-red-600">{errors.slug}</p>}
+                </div>
 
-              {/* File input */}
-              <div>
-                <label htmlFor="images" className={labelClass}>
-                  Add images
-                </label>
-                <input
-                  id="images"
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
-                  multiple
-                  onChange={handleFilesSelected}
-                  disabled={imageUploading}
-                  className="block w-full cursor-pointer rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm file:mr-3 file:rounded file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white hover:file:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
-                />
-                <p className="mt-1 text-xs text-neutral-500">
-                  Select one or multiple images. Invalid types or files over 5 MB are rejected before upload.
+                <div>
+                  <label htmlFor="description" className={labelClass}>
+                    Description
+                  </label>
+                  <textarea
+                    id="description"
+                    rows={4}
+                    value={description}
+                    onChange={(e) => setDescription(e.target.value)}
+                    className={inputClass}
+                    placeholder="Describe fabric, fit, craftsmanship, and care..."
+                  />
+                </div>
+              </div>
+            </section>
+
+            {/* Images — upload after product exists; backend uses multipart POST /api/admin/products/{id}/images */}
+            <section className={cardClass}>
+              <div className="mb-4 border-b border-neutral-100 pb-3">
+                <h2 className="text-base font-semibold text-neutral-900">Images</h2>
+                <p className="mt-0.5 text-xs text-neutral-500">
+                  JPEG, PNG, WebP, GIF — max 5 MB per image. First upload becomes the main image if none exists.
                 </p>
               </div>
 
-              {/* Selected-file previews before upload */}
-              {selectedFiles.length > 0 && (
-                <div>
-                  <p className="mb-2 text-sm font-medium text-neutral-700">
-                    Selected ({selectedFiles.length}) — previews
+              {!isEdit ? (
+                <div className="rounded-xl border border-dashed border-neutral-300 bg-neutral-50/70 p-8 text-center">
+                  <p className="text-sm font-medium text-neutral-800">Save the product first</p>
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Product images can be uploaded after the product is created.
                   </p>
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    {selectedFiles.map((file, index) => (
-                      <div
-                        key={`${file.name}-${index}`}
-                        className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={selectedPreviews[index]}
-                          alt={`Preview ${file.name}`}
-                          className="h-32 w-full object-cover"
-                        />
-                        <div className="space-y-1.5 px-2 py-2">
-                          <p className="truncate text-xs text-neutral-600" title={file.name}>
-                            {file.name}
-                          </p>
-                          <p className="text-xs text-neutral-500">
-                            {(file.size / 1024).toFixed(0)} KB · {file.type || "unknown type"}
-                          </p>
-                          <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-700">
-                            <input
-                              type="radio"
-                              name="main-image"
-                              checked={mainSelectedIndex === index}
-                              onChange={() => setMainSelectedIndex(index)}
-                              className="h-3.5 w-3.5"
-                            />
-                            Main image
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => removeSelectedFile(index)}
-                            className="text-xs text-red-600 hover:underline"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                  <div className="mt-4">
+                    <label
+                      htmlFor="images-disabled"
+                      className="inline-flex cursor-not-allowed items-center rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-400"
+                    >
+                      Choose images
+                    </label>
+                    <input
+                      id="images-disabled"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                      multiple
+                      disabled
+                      className="hidden"
+                    />
                   </div>
                 </div>
-              )}
+              ) : (
+                <div className="space-y-4">
+                  {/* Existing product images */}
+                  {existingImages.length > 0 && (
+                    <div>
+                      <p className="mb-2 text-sm font-medium text-neutral-700">
+                        Existing images ({existingImages.length})
+                      </p>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {existingImages.map((img) => (
+                          <div
+                            key={img.id}
+                            className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white"
+                          >
+                            <ProductThumbnail
+                              src={img.image_url}
+                              alt="Product image"
+                              fallbackText={name.charAt(0) || "L"}
+                              width={512}
+                              height={128}
+                              imageClassName="h-32 w-full object-cover"
+                              fallbackClassName="flex h-32 w-full items-center justify-center bg-neutral-100 font-serif text-3xl text-neutral-300"
+                            />
+                            <div className="flex items-center justify-between px-2.5 py-1.5">
+                              <span className="text-xs text-neutral-600">Order: {img.sort_order}</span>
+                              {img.is_main === 1 && (
+                                <span className="rounded bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-white">
+                                  Main
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {existingImages.length === 0 && (
+                    <p className="text-sm text-neutral-500">No images yet. Add some below.</p>
+                  )}
 
-              {/* Upload controls & states */}
-              <div className="flex flex-wrap items-center gap-3">
+                  <MediaLibrary productId={productId!} onAttached={setExistingImages} />
+
+                  {/* File input */}
+                  <div>
+                    <label htmlFor="images" className={labelClass}>
+                      Add images
+                    </label>
+                    <input
+                      id="images"
+                      type="file"
+                      accept="image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif"
+                      multiple
+                      onChange={handleFilesSelected}
+                      disabled={imageUploading}
+                      className="block w-full cursor-pointer rounded-lg border border-neutral-200 bg-neutral-50/50 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-neutral-900 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-white hover:file:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    />
+                    <p className="mt-1 text-xs text-neutral-500">
+                      Select one or multiple images. Invalid types or files over 5 MB are rejected before upload.
+                    </p>
+                  </div>
+
+                  {/* Selected-file previews before upload */}
+                  {selectedFiles.length > 0 && (
+                    <div>
+                      <p className="mb-2 text-sm font-medium text-neutral-700">
+                        Selected ({selectedFiles.length}) — previews
+                      </p>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                        {selectedFiles.map((file, index) => (
+                          <div
+                            key={`${file.name}-${index}`}
+                            className="relative overflow-hidden rounded-lg border border-neutral-200 bg-white"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={selectedPreviews[index]}
+                              alt={`Preview ${file.name}`}
+                              className="h-32 w-full object-cover"
+                            />
+                            <div className="space-y-1.5 px-2.5 py-2">
+                              <p className="truncate text-xs text-neutral-600" title={file.name}>
+                                {file.name}
+                              </p>
+                              <p className="text-xs text-neutral-500">
+                                {(file.size / 1024).toFixed(0)} KB · {file.type || "unknown type"}
+                              </p>
+                              <label className="flex items-center gap-1.5 text-xs font-medium text-neutral-700">
+                                <input
+                                  type="radio"
+                                  name="main-image"
+                                  checked={mainSelectedIndex === index}
+                                  onChange={() => setMainSelectedIndex(index)}
+                                  className="h-3.5 w-3.5"
+                                />
+                                Main image
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => removeSelectedFile(index)}
+                                className="text-xs text-red-600 hover:underline"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Upload controls & states */}
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleImageUpload}
+                      disabled={imageUploading || selectedFiles.length === 0}
+                      className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {imageUploading ? "Uploading..." : `Upload ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ""}`}
+                    </button>
+                    {selectedFiles.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedFiles([]);
+                          setMainSelectedIndex(null);
+                          setImageError(null);
+                          setImageSuccess(null);
+                        }}
+                        disabled={imageUploading}
+                        className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
+                      >
+                        Clear selection
+                      </button>
+                    )}
+                    {imageUploading && (
+                      <span className="text-sm text-neutral-500">Upload in progress…</span>
+                    )}
+                  </div>
+
+                  {imageError && (
+                    <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {imageError}
+                    </div>
+                  )}
+                  {imageSuccess && (
+                    <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+                      {imageSuccess}
+                    </div>
+                  )}
+                </div>
+              )}
+            </section>
+
+            {/* Variants section — shown in both create and edit, with different behavior */}
+            <section className={cardClass}>
+              <div className="mb-4 flex items-center justify-between border-b border-neutral-100 pb-3">
+                <div>
+                  <h2 className="text-base font-semibold text-neutral-900">Variants</h2>
+                  <p className="mt-0.5 text-xs text-neutral-500">
+                    Define size, color, SKU, optional override price, and stock levels.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={handleImageUpload}
-                  disabled={imageUploading || selectedFiles.length === 0}
-                  className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white hover:bg-neutral-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={addVariant}
+                  className="rounded-lg border border-neutral-200 bg-neutral-50 px-3.5 py-1.5 text-sm font-medium text-neutral-800 transition-colors hover:border-neutral-900 hover:bg-neutral-900 hover:text-white"
                 >
-                  {imageUploading ? "Uploading..." : `Upload ${selectedFiles.length > 0 ? `(${selectedFiles.length})` : ""}`}
+                  Add Variant
                 </button>
-                {selectedFiles.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedFiles([]);
-                      setMainSelectedIndex(null);
-                      setImageError(null);
-                      setImageSuccess(null);
-                    }}
-                    disabled={imageUploading}
-                    className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
-                  >
-                    Clear selection
-                  </button>
-                )}
-                {imageUploading && (
-                  <span className="text-sm text-neutral-500">Upload in progress…</span>
-                )}
               </div>
 
-              {imageError && (
-                <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-                  {imageError}
-                </div>
-              )}
-              {imageSuccess && (
-                <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
-                  {imageSuccess}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+              {isEdit ? (
+                <>
+                  <BulkToolbar bulk={variantBulk} mobileClass="" />
+                  {existingVariants.length === 0 && (
+                    <p className="mb-4 text-sm text-neutral-500">No variants yet.</p>
+                  )}
+                  {existingVariants.map((variant, index) => (
+                    <div
+                      key={variant.id || index}
+                      className="mb-4 rounded-lg border border-neutral-200 bg-neutral-50/40 p-4"
+                    >
+                      <div className="mb-3 flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          {variant.id && <BulkCheckbox bulk={variantBulk} id={variant.id} label={`variant ${variant.sku}`} />}
+                          <p className="text-sm font-medium text-neutral-900">Variant {index + 1} {variant.sku && `— ${variant.sku}`}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteVariant(variant)}
+                          className="text-xs font-medium text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
 
-        {/* Variants section — shown in both create and edit, with different behavior */}
-        <div>
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-lg font-medium">Variants</h2>
-            <button
-              type="button"
-              onClick={addVariant}
-              className="rounded bg-neutral-100 px-3 py-1 text-sm hover:bg-neutral-200"
-            >
-              Add Variant
-            </button>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <select
+                          aria-label={`Size for variant ${index + 1}`}
+                          value={variant.size ?? ""}
+                          onChange={(e) => updateExistingVariant(index, "size", e.target.value)}
+                          className={inputClass}
+                        >
+                          <option value="">Select size</option>
+                          {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={`Color for variant ${index + 1}`}
+                          value={variant.color ?? ""}
+                          onChange={(e) => updateExistingVariant(index, "color", e.target.value)}
+                          className={inputClass}
+                        >
+                          <option value="">Select color</option>
+                          {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="SKU"
+                          maxLength={60}
+                          aria-label={`SKU for variant ${index + 1}`}
+                          value={variant.sku ?? ""}
+                          onChange={(e) => updateExistingVariant(index, "sku", e.target.value)}
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Price (optional)"
+                          maxLength={11}
+                          aria-label={`Price for variant ${index + 1}`}
+                          value={variant.price ?? ""}
+                          onChange={(e) => updateExistingVariant(index, "price", e.target.value)}
+                          className={inputClass}
+                        />
+                        <input
+                          type="number"
+                          placeholder="Stock"
+                          min={0}
+                          max={MAX_STOCK}
+                          step={1}
+                          aria-label={`Stock for variant ${index + 1}`}
+                          value={variant.stock_quantity ?? 0}
+                          onChange={(e) =>
+                            updateExistingVariant(index, "stock_quantity", e.target.value)
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateVariant(variant)}
+                          className="rounded-lg bg-neutral-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700"
+                        >
+                          Save variant
+                        </button>
+                      </div>
+                      {errors[`variants.${index}.size`] && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {errors[`variants.${index}.size`]}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {/* New variant inline form for edit mode - hidden by default */}
+                  {showNewVariantForm && (
+                    <div className="rounded-lg border border-dashed border-neutral-300 bg-neutral-50/60 p-4">
+                      <p className="mb-3 text-sm font-medium text-neutral-900">Add new variant</p>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <select
+                          aria-label="Size for new variant"
+                          value={newVariant.size ?? ""}
+                          onChange={(e) => setNewVariant({ ...newVariant, size: e.target.value })}
+                          className={inputClass}
+                        >
+                          <option value="">Select size</option>
+                          {availableSizes.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          {newVariant.size && !availableSizes.includes(newVariant.size) && (
+                            <option value={newVariant.size}>{newVariant.size}</option>
+                          )}
+                        </select>
+                        <select
+                          aria-label="Color for new variant"
+                          value={newVariant.color ?? ""}
+                          onChange={(e) => setNewVariant({ ...newVariant, color: e.target.value })}
+                          className={inputClass}
+                        >
+                          <option value="">Select color</option>
+                          {availableColors.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                          {newVariant.color && !availableColors.includes(newVariant.color) && (
+                            <option value={newVariant.color}>{newVariant.color}</option>
+                          )}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="SKU"
+                          maxLength={60}
+                          aria-label="SKU for new variant"
+                          value={newVariant.sku ?? ""}
+                          onChange={(e) => setNewVariant({ ...newVariant, sku: e.target.value })}
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Price (optional)"
+                          maxLength={11}
+                          aria-label="Price for new variant"
+                          value={newVariant.price ?? ""}
+                          onChange={(e) => setNewVariant({ ...newVariant, price: e.target.value })}
+                          className={inputClass}
+                        />
+                        <input
+                          type="number"
+                          placeholder="Stock"
+                          min={0}
+                          max={MAX_STOCK}
+                          step={1}
+                          aria-label="Stock for new variant"
+                          value={newVariant.stock_quantity ?? 0}
+                          onChange={(e) =>
+                            setNewVariant({ ...newVariant, stock_quantity: e.target.value })
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                      {variantErrors.size && (
+                        <p className="mt-1 text-xs text-red-600">{variantErrors.size}</p>
+                      )}
+                      {variantErrors.sku && (
+                        <p className="mt-1 text-xs text-red-600">{variantErrors.sku}</p>
+                      )}
+                      {variantErrors.color && (
+                        <p className="mt-1 text-xs text-red-600">{variantErrors.color}</p>
+                      )}
+                      {variantErrors.price ? <p className="mt-1 text-xs text-red-600">{variantErrors.price}</p> : null}
+                      {variantErrors.stock_quantity ? <p className="mt-1 text-xs text-red-600">{variantErrors.stock_quantity}</p> : null}
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          type="button"
+                          onClick={addVariant}
+                          className="rounded-lg bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700"
+                        >
+                          Add
+                        </button>
+                        <button
+                          type="button"
+                          onClick={cancelNewVariantForm}
+                          className="rounded-lg border border-neutral-300 bg-white px-4 py-1.5 text-sm font-medium hover:bg-neutral-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  {variants.length === 0 && (
+                    <p className="text-sm text-neutral-500">
+                      No variants added yet. Click &ldquo;Add Variant&rdquo; to configure sizes, colors, and stock.
+                    </p>
+                  )}
+                  {variants.map((variant, index) => (
+                    <div
+                      key={index}
+                      className="mb-4 rounded-lg border border-neutral-200 bg-neutral-50/40 p-4 last:mb-0"
+                    >
+                      <div className="mb-3 flex items-center justify-between">
+                        <p className="text-sm font-medium text-neutral-900">Variant {index + 1}</p>
+                        <button
+                          type="button"
+                          onClick={() => removeVariant(index)}
+                          className="text-xs font-medium text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <select
+                          aria-label={`Size for variant ${index + 1}`}
+                          value={variant.size ?? ""}
+                          onChange={(e) => updateVariant(index, "size", e.target.value)}
+                          className={inputClass}
+                        >
+                          <option value="">Select size</option>
+                          {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label={`Color for variant ${index + 1}`}
+                          value={variant.color ?? ""}
+                          onChange={(e) => updateVariant(index, "color", e.target.value)}
+                          className={inputClass}
+                        >
+                          <option value="">Select color</option>
+                          {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="SKU"
+                          maxLength={60}
+                          aria-label={`SKU for variant ${index + 1}`}
+                          value={variant.sku ?? ""}
+                          onChange={(e) => updateVariant(index, "sku", e.target.value)}
+                          className={inputClass}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Price (optional)"
+                          maxLength={11}
+                          aria-label={`Price for variant ${index + 1}`}
+                          value={variant.price ?? ""}
+                          onChange={(e) => updateVariant(index, "price", e.target.value)}
+                          className={inputClass}
+                        />
+                        <input
+                          type="number"
+                          placeholder="Stock"
+                          min={0}
+                          max={MAX_STOCK}
+                          step={1}
+                          aria-label={`Stock for variant ${index + 1}`}
+                          value={variant.stock_quantity ?? 0}
+                          onChange={(e) =>
+                            updateVariant(index, "stock_quantity", e.target.value)
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                      {errors[`variants.${index}.size`] && (
+                        <p className="mt-1 text-xs text-red-600">
+                          {errors[`variants.${index}.size`]}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </>
+              )}
+            </section>
           </div>
 
-          {isEdit ? (
-            <>
-              <BulkToolbar bulk={variantBulk} mobileClass="" />
-              {existingVariants.length === 0 && (
-                <p className="mb-4 text-sm text-neutral-500">No variants yet.</p>
-              )}
-              {existingVariants.map((variant, index) => (
-                <div
-                  key={variant.id || index}
-                  className="mb-4 rounded-lg border border-neutral-200 p-4"
-                >
-                  <div className="mb-2 flex items-center justify-between">
-                    {variant.id && <BulkCheckbox bulk={variantBulk} id={variant.id} label={`variant ${variant.sku}`} />}
-                    <p className="text-sm font-medium">Variant {index + 1} {variant.sku && `— ${variant.sku}`}</p>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteVariant(variant)}
-                      className="text-sm text-red-600 hover:underline"
-                    >
-                      Remove
-                    </button>
+          {/* Right sidebar column */}
+          <div className="space-y-6">
+            {/* Status & Organization */}
+            <section className={cardClass}>
+              <h2 className="mb-4 border-b border-neutral-100 pb-3 text-base font-semibold text-neutral-900">
+                Status &amp; Organization
+              </h2>
+              <div className="space-y-4">
+                <label className="flex cursor-pointer items-center justify-between rounded-lg border border-neutral-200 bg-neutral-50/50 px-3.5 py-2.5">
+                  <div>
+                    <span className="block text-sm font-medium text-neutral-900">Active</span>
+                    <span className="block text-xs text-neutral-500">Visible in storefront</span>
                   </div>
+                  <input
+                    type="checkbox"
+                    checked={isActive}
+                    onChange={(e) => setIsActive(e.target.checked)}
+                    className="h-4 w-4 accent-neutral-900"
+                  />
+                </label>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <select
-                      aria-label={`Size for variant ${index + 1}`}
-                      value={variant.size ?? ""}
-                      onChange={(e) => updateExistingVariant(index, "size", e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Select size</option>
-                      {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={`Color for variant ${index + 1}`}
-                      value={variant.color ?? ""}
-                      onChange={(e) => updateExistingVariant(index, "color", e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Select color</option>
-                      {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="SKU"
-                      maxLength={60}
-                      aria-label={`SKU for variant ${index + 1}`}
-                      value={variant.sku ?? ""}
-                      onChange={(e) => updateExistingVariant(index, "sku", e.target.value)}
-                      className={inputClass}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Price (optional)"
-                      maxLength={11}
-                      aria-label={`Price for variant ${index + 1}`}
-                      value={variant.price ?? ""}
-                      onChange={(e) => updateExistingVariant(index, "price", e.target.value)}
-                      className={inputClass}
-                    />
-                    <input
-                      type="number"
-                      placeholder="Stock"
-                      min={0}
-                      max={MAX_STOCK}
-                      step={1}
-                      aria-label={`Stock for variant ${index + 1}`}
-                      value={variant.stock_quantity ?? 0}
-                      onChange={(e) =>
-                        updateExistingVariant(index, "stock_quantity", e.target.value)
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleUpdateVariant(variant)}
-                      className="rounded bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white hover:bg-neutral-700"
-                    >
-                      Save variant
-                    </button>
-                  </div>
-                  {errors[`variants.${index}.size`] && (
-                    <p className="mt-1 text-xs text-red-600">
-                      {errors[`variants.${index}.size`]}
-                    </p>
+                <div>
+                  <label htmlFor="category_id" className={labelClass}>
+                    Category
+                  </label>
+                  <select
+                    id="category_id"
+                    value={categoryId}
+                    onChange={(e) => setCategoryId(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">No category</option>
+                    {categories.map((category) => (
+                      <option key={category.id} value={category.id}>
+                        {category.name}
+                      </option>
+                    ))}
+                  </select>
+                  {errors.category_id && (
+                    <p className="mt-1 text-xs text-red-600">{errors.category_id}</p>
                   )}
                 </div>
-              ))}
-              {/* New variant inline form for edit mode - hidden by default */}
-              {showNewVariantForm && (
-                <div className="rounded-lg border border-dashed border-neutral-300 p-4">
-                  <p className="mb-2 text-sm font-medium">Add new variant</p>
-                  <div className="grid grid-cols-2 gap-3">
-                    <select
-                      aria-label="Size for new variant"
-                      value={newVariant.size ?? ""}
-                      onChange={(e) => setNewVariant({ ...newVariant, size: e.target.value })}
-                      className={inputClass}
-                    >
-                      <option value="">Select size</option>
-                      {availableSizes.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                      {newVariant.size && !availableSizes.includes(newVariant.size) && (
-                        <option value={newVariant.size}>{newVariant.size}</option>
-                      )}
-                    </select>
-                    <select
-                      aria-label="Color for new variant"
-                      value={newVariant.color ?? ""}
-                      onChange={(e) => setNewVariant({ ...newVariant, color: e.target.value })}
-                      className={inputClass}
-                    >
-                      <option value="">Select color</option>
-                      {availableColors.map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                      {newVariant.color && !availableColors.includes(newVariant.color) && (
-                        <option value={newVariant.color}>{newVariant.color}</option>
-                      )}
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="SKU"
-                      maxLength={60}
-                      aria-label="SKU for new variant"
-                      value={newVariant.sku ?? ""}
-                      onChange={(e) => setNewVariant({ ...newVariant, sku: e.target.value })}
-                      className={inputClass}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Price (optional)"
-                      maxLength={11}
-                      aria-label="Price for new variant"
-                      value={newVariant.price ?? ""}
-                      onChange={(e) => setNewVariant({ ...newVariant, price: e.target.value })}
-                      className={inputClass}
-                    />
-                    <input
-                      type="number"
-                      placeholder="Stock"
-                      min={0}
-                      max={MAX_STOCK}
-                      step={1}
-                      aria-label="Stock for new variant"
-                      value={newVariant.stock_quantity ?? 0}
-                      onChange={(e) =>
-                        setNewVariant({ ...newVariant, stock_quantity: e.target.value })
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                  {variantErrors.size && (
-                    <p className="mt-1 text-xs text-red-600">{variantErrors.size}</p>
-                  )}
-                  {variantErrors.sku && (
-                    <p className="mt-1 text-xs text-red-600">{variantErrors.sku}</p>
-                  )}
-                  {variantErrors.color && (
-                    <p className="mt-1 text-xs text-red-600">{variantErrors.color}</p>
-                  )}
-                  {variantErrors.price ? <p className="mt-1 text-xs text-red-600">{variantErrors.price}</p> : null}
-                  {variantErrors.stock_quantity ? <p className="mt-1 text-xs text-red-600">{variantErrors.stock_quantity}</p> : null}
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={addVariant}
-                      className="rounded bg-neutral-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-neutral-700"
-                    >
-                      Add
-                    </button>
-                    <button
-                      type="button"
-                      onClick={cancelNewVariantForm}
-                      className="rounded border border-neutral-300 px-4 py-1.5 text-sm font-medium hover:bg-neutral-50"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              {variants.map((variant, index) => (
-                <div
-                  key={index}
-                  className="mb-4 rounded-lg border border-neutral-200 p-4"
-                >
-                  <div className="mb-2 flex items-center justify-between">
-                    <p className="text-sm font-medium">Variant {index + 1}</p>
-                    <button
-                      type="button"
-                      onClick={() => removeVariant(index)}
-                      className="text-sm text-red-600 hover:underline"
-                    >
-                      Remove
-                    </button>
-                  </div>
+              </div>
+            </section>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <select
-                      aria-label={`Size for variant ${index + 1}`}
-                      value={variant.size ?? ""}
-                      onChange={(e) => updateVariant(index, "size", e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Select size</option>
-                      {[...new Set([...availableSizes, variant.size].filter(Boolean) as string[])].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    <select
-                      aria-label={`Color for variant ${index + 1}`}
-                      value={variant.color ?? ""}
-                      onChange={(e) => updateVariant(index, "color", e.target.value)}
-                      className={inputClass}
-                    >
-                      <option value="">Select color</option>
-                      {[...new Set([...availableColors, variant.color].filter(Boolean) as string[])].map((opt) => (
-                        <option key={opt} value={opt}>
-                          {opt}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="text"
-                      placeholder="SKU"
-                      maxLength={60}
-                      aria-label={`SKU for variant ${index + 1}`}
-                      value={variant.sku ?? ""}
-                      onChange={(e) => updateVariant(index, "sku", e.target.value)}
-                      className={inputClass}
-                    />
-                    <input
-                      type="text"
-                      placeholder="Price (optional)"
-                      maxLength={11}
-                      aria-label={`Price for variant ${index + 1}`}
-                      value={variant.price ?? ""}
-                      onChange={(e) => updateVariant(index, "price", e.target.value)}
-                      className={inputClass}
-                    />
-                    <input
-                      type="number"
-                      placeholder="Stock"
-                      min={0}
-                      max={MAX_STOCK}
-                      step={1}
-                      aria-label={`Stock for variant ${index + 1}`}
-                      value={variant.stock_quantity ?? 0}
-                      onChange={(e) =>
-                        updateVariant(index, "stock_quantity", e.target.value)
-                      }
-                      className={inputClass}
-                    />
-                  </div>
-                  {errors[`variants.${index}.size`] && (
-                    <p className="mt-1 text-xs text-red-600">
-                      {errors[`variants.${index}.size`]}
-                    </p>
+            {/* Pricing */}
+            <section className={cardClass}>
+              <h2 className="mb-4 border-b border-neutral-100 pb-3 text-base font-semibold text-neutral-900">
+                Pricing
+              </h2>
+              <div className="space-y-4">
+                <div>
+                  <label htmlFor="base_price" className={labelClass}>
+                    Base Price (MAD) *
+                  </label>
+                  <input
+                    id="base_price"
+                    type="text"
+                    value={basePrice}
+                    onChange={(e) => setBasePrice(e.target.value)}
+                    className={inputClass}
+                    placeholder="0.00"
+                    required
+                  />
+                  {errors.base_price && (
+                    <p className="mt-1 text-xs text-red-600">{errors.base_price}</p>
                   )}
                 </div>
-              ))}
-            </>
-          )}
+
+                <div>
+                  <label htmlFor="sale_price" className={labelClass}>
+                    Sale Price (MAD) <span className="font-normal text-neutral-400">(optional)</span>
+                  </label>
+                  <input
+                    id="sale_price"
+                    type="text"
+                    value={salePrice}
+                    onChange={(e) => setSalePrice(e.target.value)}
+                    className={inputClass}
+                    placeholder="Must be less than base price"
+                  />
+                  {errors.sale_price && (
+                    <p className="mt-1 text-xs text-red-600">{errors.sale_price}</p>
+                  )}
+                  <p className="mt-1 text-xs text-neutral-500">
+                    Must be greater than 0 and less than base price
+                  </p>
+                </div>
+              </div>
+            </section>
+
+            {/* SEO Metadata */}
+            <section className={cardClass}>
+              <h2 className="mb-4 border-b border-neutral-100 pb-3 text-base font-semibold text-neutral-900">
+                Search Engine (SEO)
+              </h2>
+              <div className="space-y-4">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="meta_title" className={labelClass}>
+                      Meta Title *
+                    </label>
+                    <span className="text-[11px] text-neutral-400">{metaTitle.length}/160</span>
+                  </div>
+                  <input
+                    id="meta_title"
+                    maxLength={160}
+                    type="text"
+                    value={metaTitle}
+                    onChange={(e) => setMetaTitle(e.target.value)}
+                    className={inputClass}
+                    required
+                  />
+                  {errors.meta_title && (
+                    <p className="mt-1 text-xs text-red-600">{errors.meta_title}</p>
+                  )}
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label htmlFor="meta_description" className={labelClass}>
+                      Meta Description *
+                    </label>
+                    <span className="text-[11px] text-neutral-400">{metaDescription.length}/320</span>
+                  </div>
+                  <textarea
+                    id="meta_description"
+                    maxLength={320}
+                    rows={3}
+                    value={metaDescription}
+                    onChange={(e) => setMetaDescription(e.target.value)}
+                    className={inputClass}
+                    required
+                  />
+                  {errors.meta_description && (
+                    <p className="mt-1 text-xs text-red-600">{errors.meta_description}</p>
+                  )}
+                </div>
+              </div>
+            </section>
+          </div>
         </div>
 
-        <div className="flex gap-3">
-          <button
-            type="submit"
-            disabled={loading}
-            className="rounded-lg bg-neutral-900 px-6 py-2 text-sm font-medium text-white hover:bg-neutral-700 disabled:opacity-50"
-          >
-            {loading ? "Saving..." : isEdit ? "Update Product" : "Create Product"}
-          </button>
+        {/* Sticky/clean bottom action bar */}
+        <div className="flex flex-wrap items-center justify-end gap-3 rounded-xl border border-neutral-200 bg-white px-5 py-4 shadow-xs">
           <Link
             href="/admin/products"
-            className="rounded-lg border border-neutral-300 px-6 py-2 text-sm font-medium hover:bg-neutral-50"
+            className="rounded-lg border border-neutral-300 bg-white px-5 py-2.5 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50"
           >
             Cancel
           </Link>
+          <button
+            type="submit"
+            disabled={loading}
+            className="rounded-lg bg-neutral-900 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-neutral-700 disabled:opacity-50"
+          >
+            {loading ? "Saving..." : isEdit ? "Update Product" : "Create Product"}
+          </button>
         </div>
       </form>
     </div>

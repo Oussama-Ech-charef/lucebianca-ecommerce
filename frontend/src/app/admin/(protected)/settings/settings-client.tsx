@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import {
@@ -25,9 +25,23 @@ export default function SettingsClient() {
   const [success, setSuccess] = useState(false);
   const [sizeRows, setSizeRows] = useState<SizeGuideRow[]>([]);
   const [cityRates, setCityRates] = useState<CityRate[]>([]);
-  const [activeTab, setActiveTab] = useState<
-    "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts"
-  >("store");
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
+  const activeTab: "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts" =
+    tabParam === "shipping" ||
+    tabParam === "sizes" ||
+    tabParam === "payments" ||
+    tabParam === "notifications" ||
+    tabParam === "accounts"
+      ? tabParam
+      : "store";
+
+  function setActiveTab(
+    tab: "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts"
+  ) {
+    const target = tab === "store" ? "/admin/settings" : `/admin/settings?tab=${tab}`;
+    router.replace(target, { scroll: false });
+  }
 
   useEffect(() => {
     async function fetchSettings() {

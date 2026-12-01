@@ -24,7 +24,8 @@ type NavItem = {
   label: string;
   href: string;
   icon: (props: { className?: string }) => ReactNode;
-  children?: { label: string; href: string; tab: "categories" | "sizes" | "colors" }[];
+  defaultTab?: string;
+  children?: { label: string; href: string; tab: string }[];
 };
 
 const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
@@ -50,6 +51,7 @@ const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
         label: "Catalog",
         href: "/admin/categories",
         icon: CatalogIcon,
+        defaultTab: "categories",
         children: [
           { label: "Categories", href: "/admin/categories", tab: "categories" },
           { label: "Sizes", href: "/admin/categories?tab=sizes", tab: "sizes" },
@@ -68,7 +70,20 @@ const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
   {
     title: "System",
     items: [
-      { label: "Settings", href: "/admin/settings", icon: SettingsIcon },
+      {
+        label: "Settings",
+        href: "/admin/settings",
+        icon: SettingsIcon,
+        defaultTab: "store",
+        children: [
+          { label: "Store Info", href: "/admin/settings", tab: "store" },
+          { label: "Shipping", href: "/admin/settings?tab=shipping", tab: "shipping" },
+          { label: "Size Guide", href: "/admin/settings?tab=sizes", tab: "sizes" },
+          { label: "Payments", href: "/admin/settings?tab=payments", tab: "payments" },
+          { label: "Notifications", href: "/admin/settings?tab=notifications", tab: "notifications" },
+          { label: "Accounts", href: "/admin/settings?tab=accounts", tab: "accounts" },
+        ],
+      },
     ],
   },
 ];
@@ -81,9 +96,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
-  const [catalogExpanded, setCatalogExpanded] = useState(() =>
-    pathname === "/admin/categories" || pathname.startsWith("/admin/categories/")
-  );
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => ({
+    "/admin/categories": pathname === "/admin/categories" || pathname.startsWith("/admin/categories/"),
+    "/admin/settings": pathname === "/admin/settings" || pathname.startsWith("/admin/settings/"),
+  }));
   const [mobileState, setMobileState] = useState<{ path: string; open: boolean }>({
     path: pathname,
     open: false,
@@ -251,7 +267,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   const active = isActive(item.href);
                   const Icon = item.icon;
                   const hasChildren = Boolean(item.children?.length);
-                  const showChildren = hasChildren && !collapsed && (catalogExpanded || active);
+                  const showChildren = hasChildren && !collapsed && (Boolean(expandedGroups[item.href]) || active);
 
                   return (
                     <li key={item.href}>
@@ -260,6 +276,11 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                           href={item.href}
                           aria-current={active ? "page" : undefined}
                           title={collapsed ? item.label : undefined}
+                          onClick={() => {
+                            if (hasChildren) {
+                              setExpandedGroups((prev) => ({ ...prev, [item.href]: true }));
+                            }
+                          }}
                           className={`flex flex-1 items-center gap-3 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors ${
                             collapsed ? "justify-center" : ""
                           } ${
@@ -274,8 +295,17 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                         {hasChildren && !collapsed && (
                           <button
                             type="button"
-                            onClick={() => setCatalogExpanded((prev) => !prev)}
-                            aria-label={showChildren ? "Collapse Catalog sub-links" : "Expand Catalog sub-links"}
+                            onClick={() =>
+                              setExpandedGroups((prev) => ({
+                                ...prev,
+                                [item.href]: !showChildren,
+                              }))
+                            }
+                            aria-label={
+                              showChildren
+                                ? `Collapse ${item.label} sub-links`
+                                : `Expand ${item.label} sub-links`
+                            }
                             aria-expanded={showChildren}
                             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
                           >
@@ -286,7 +316,11 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
                       {showChildren && item.children && (
                         <Suspense fallback={null}>
-                          <CatalogSubLinks items={item.children} activeParent={active} />
+                          <NavSubLinks
+                            items={item.children}
+                            activeParent={active}
+                            defaultTab={item.defaultTab ?? ""}
+                          />
                         </Suspense>
                       )}
                     </li>
@@ -517,17 +551,18 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   );
 }
 
-function CatalogSubLinks({
+function NavSubLinks({
   items,
   activeParent,
+  defaultTab,
 }: {
-  items: { label: string; href: string; tab: "categories" | "sizes" | "colors" }[];
+  items: { label: string; href: string; tab: string }[];
   activeParent: boolean;
+  defaultTab: string;
 }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
-  const currentTab: "categories" | "sizes" | "colors" =
-    tabParam === "sizes" || tabParam === "colors" ? tabParam : "categories";
+  const currentTab = items.some((item) => item.tab === tabParam) ? tabParam : defaultTab;
 
   return (
     <ul className="mt-1 ml-5 space-y-0.5 border-l border-neutral-200 pl-3">
