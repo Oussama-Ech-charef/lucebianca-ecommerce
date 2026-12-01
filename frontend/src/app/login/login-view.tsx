@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import GoogleSignInButton from "@/components/google-signin-button";
+import PasswordInput from "@/components/password-input";
 import {
   getCustomerSession,
   loginCustomer,
@@ -91,9 +92,8 @@ export default function LoginView() {
         >
           Password
         </label>
-        <input
+        <PasswordInput
           id="login-password"
-          type="password"
           autoComplete="current-password"
           required
           value={password}

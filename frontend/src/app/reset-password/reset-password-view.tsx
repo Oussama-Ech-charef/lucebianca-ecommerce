@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
+import PasswordInput from "@/components/password-input";
 import { ApiError } from "@/lib/api";
 import { resetCustomerPassword } from "@/lib/customer-auth";
 
@@ -59,9 +60,8 @@ export default function ResetPasswordView() {
           <label htmlFor="reset-password" className="text-sm text-neutral-700">
             New password
           </label>
-          <input
+          <PasswordInput
             id="reset-password"
-            type="password"
             autoComplete="new-password"
             required
             minLength={8}
@@ -75,9 +75,8 @@ export default function ResetPasswordView() {
           <label htmlFor="reset-confirm" className="text-sm text-neutral-700">
             Confirm password
           </label>
-          <input
+          <PasswordInput
             id="reset-confirm"
-            type="password"
             autoComplete="new-password"
             required
             value={confirm}

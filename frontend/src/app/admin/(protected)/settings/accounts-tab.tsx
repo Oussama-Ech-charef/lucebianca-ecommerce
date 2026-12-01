@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionDialog } from "@/components/action-dialog";
+import PasswordInput from "@/components/password-input";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
 
 import { useRouter } from "next/navigation";
@@ -387,9 +388,8 @@ export default function AccountsTab() {
           <label htmlFor="account-password" className={labelClass}>
             {editingId ? "New password (optional)" : "Password"}
           </label>
-          <input
+          <PasswordInput
             id="account-password"
-            type="password"
             autoComplete="new-password"
             value={form.password}
             onChange={(event) =>
