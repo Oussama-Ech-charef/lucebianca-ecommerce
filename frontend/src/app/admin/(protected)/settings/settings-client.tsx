@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import {
@@ -15,8 +15,15 @@ import CityRatesEditor from "./city-rates-editor";
 import { readCityRates, type CityRate } from "@/lib/shipping-cities";
 
 type Settings = Record<string, string>;
+export type SettingsTab =
+  | "store"
+  | "shipping"
+  | "sizes"
+  | "payments"
+  | "notifications"
+  | "accounts";
 
-export default function SettingsClient() {
+export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
   const router = useRouter();
   const [settings, setSettings] = useState<Settings>({});
   const [loading, setLoading] = useState(true);
@@ -25,20 +32,12 @@ export default function SettingsClient() {
   const [success, setSuccess] = useState(false);
   const [sizeRows, setSizeRows] = useState<SizeGuideRow[]>([]);
   const [cityRates, setCityRates] = useState<CityRate[]>([]);
-  const searchParams = useSearchParams();
-  const tabParam = searchParams.get("tab");
-  const activeTab: "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts" =
-    tabParam === "shipping" ||
-    tabParam === "sizes" ||
-    tabParam === "payments" ||
-    tabParam === "notifications" ||
-    tabParam === "accounts"
-      ? tabParam
-      : "store";
+  const [localTab, setLocalTab] = useState<SettingsTab>("store");
 
-  function setActiveTab(
-    tab: "store" | "shipping" | "sizes" | "payments" | "notifications" | "accounts"
-  ) {
+  const activeTab = urlTab ?? localTab;
+
+  function setActiveTab(tab: SettingsTab) {
+    setLocalTab(tab);
     const target = tab === "store" ? "/admin/settings" : `/admin/settings?tab=${tab}`;
     router.replace(target, { scroll: false });
   }
