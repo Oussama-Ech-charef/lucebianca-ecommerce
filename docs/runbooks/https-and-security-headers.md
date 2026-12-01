@@ -61,16 +61,16 @@ experiments break CORS preflights (see §3).
 - Customer + admin JWTs live in **localStorage** by design (separate keys,
   see phase-9/13 decision docs); they are sent as `Authorization: Bearer`.
   Consequence: XSS is the real threat → CSP matters more than cookie flags.
-- One cookie exists today: `lb_admin_session` set by
-  `frontend/src/lib/admin.ts` as `SameSite=Lax` plus `Secure` when
-  `location.protocol === "https:"` (`frontend/src/lib/admin.ts:60` via
-  `frontend/src/lib/config.ts:ADMIN_COOKIE_NAME`). Remaining gap: it is still
-  **not `HttpOnly`** (JS `document.cookie` cannot set `HttpOnly`; production
-  should have the PHP API issue `Set-Cookie: …; HttpOnly; Secure; SameSite=Lax`
-  on `POST /api/admin/auth/login` — see `docs/decisions/2026-09-24-auth-audit.md` and
-  `frontend/src/lib/config.ts` note).
-- CSRF is stateless (`X-CSRF-Token` header, HMAC token) — no session cookies
-  involved, nothing extra to secure there.
+- `lb_admin_session` is a JavaScript-readable, non-secret navigation marker
+  for new admin logins, with `SameSite=Lax` and `Secure` on HTTPS. The API
+  verifies the access token independently. A cookie from an older login is
+  replaced when the stored admin session is read or a new login occurs.
+- Customer and admin refresh cookies are HttpOnly and SameSite=Lax; Secure is
+  added when the API considers the request HTTPS. Refresh tokens are also
+  returned in JSON for compatibility, so scripts can read those responses.
+  Confirm HTTPS and trusted-proxy configuration in deployment.
+- Mutating routes that use CSRF middleware require an `X-CSRF-Token` header.
+  Review each cookie-authenticated route and deployed origin policy separately.
 
 CORS checklist (all values live in `api/.env`):
 - `CORS_ALLOWED_ORIGINS` must list the **https** storefront origin(s),

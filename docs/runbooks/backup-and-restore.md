@@ -8,7 +8,8 @@ order and tracked in `schema_migrations` by `api/scripts/migrate.php`.
 
 ## 1. Backup
 
-The current schema (19 tables, migrations through `021`) adds customer PII:
+The repository snapshot has 23 tables and migrations through `027`; any
+deployed database may differ and must be verified. The schema stores customer PII:
 `users` holds emails, phone numbers and password hashes; `orders` holds
 names, phones and addresses. Treat every dump as confidential.
 
@@ -101,7 +102,7 @@ that has never been restored is a hypothesis.
 
 | Item | Location |
 |---|---|
-| Schema migrations (apply in order) | `database/migrations/001…021_*.sql` |
+| Schema migrations | `database/migrations/001…026_*.sql`; use the supported path in `database/migrations/README.md` |
 | Fresh-setup full snapshot (all tables + columns) | `database/schema.sql` |
 | Generated + manual database dumps (gitignored) | `backups/` |
 | API DB credentials | `api/.env` |
@@ -126,7 +127,7 @@ that has never been restored is a hypothesis.
 4. **Verify the scratch copy**:
 
    ```sql
-   SHOW TABLES;                          -- expected: same 19-table list as prod
+   SHOW TABLES;                          -- compare with the backed-up source
    SELECT COUNT(*) FROM users;
    SELECT COUNT(*) FROM orders;          -- compare against known values
    SELECT COUNT(*) FROM product_variants;
@@ -135,6 +136,10 @@ that has never been restored is a hypothesis.
    SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'orders'
       AND COLUMN_NAME IN ('coupon_id','coupon_code','discount_amount');
+   -- Verify newer objects against the source database and migration guide:
+   SHOW TABLES LIKE 'notification_outbox';
+   SHOW TABLES LIKE 'checkout_requests';
+   SHOW TABLES LIKE 'payment_attempts';
    ```
 
 5. **Swap**: drop/rename the broken schema and rename the restored one in

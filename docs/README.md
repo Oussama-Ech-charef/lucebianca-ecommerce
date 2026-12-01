@@ -3,6 +3,9 @@
 Short, dated, one topic per file. Anything notable decided or analyzed
 during development lives here so the project stays self-explanatory.
 
+## remediation progress
+- [`remediation-progress-2026-10-31.md`](./remediation-progress-2026-10-31.md) — current continuation record for technical-audit remediation; preserves verification status and outstanding risks.
+
 ## decisions/
 - [`2026-08-16-phase1-skeleton.md`](./decisions/2026-08-16-phase1-skeleton.md) — phase 1 setup: repo layout, PHP layering, DB init, manual autoload fallback.
 - [`2026-08-16-phase1-audit.md`](./decisions/2026-08-16-phase1-audit.md) — phase 1 self-audit: fixed missing `GET /api/admin/dashboard-stats`, endpoint/code/db verification evidence.
@@ -29,10 +32,20 @@ during development lives here so the project stays self-explanatory.
 - [`2026-10-04-payment-shipping-inventory.md`](./decisions/2026-10-04-payment-shipping-inventory.md) — payments/shipping/inventory: all methods start `pending` (never auto-paid), card flow (initiate → form POST → callback → polling → retry, storefront return URLs vs API callback), authoritative shipping (`subtotal`+`shipping`=`total`, `016`), atomic inventory release (`020` marker, exactly once, never for paid), admin transitions via `OrderService::adminUpdate()` (cancelled+paid combo and cancelled→paid rejected 409; admin failed-marking releases like the callback), stock restore on failed/cancelled/expired + cancel endpoints + expiry cron (non-zero exit on failure).
 - [`2026-10-04-security-hardening.md`](./decisions/2026-10-04-security-hardening.md) — security: trusted-proxy rate limiting (`TRUSTED_PROXIES`, file buckets under `flock`, fail-closed), CSRF fail-closed, HttpOnly refresh cookies + real admin guard (`/api/admin/auth/me`), password reset (017, 1 h single-use), review verification gate, signed newsletter unsubscribe (token by welcome email, read-only GET verify, POST-only state change).
 - [`2026-10-18-isolated-e2e-testing-and-repository-refactor.md`](./decisions/2026-10-18-isolated-e2e-testing-and-repository-refactor.md) — testing & architecture: isolated E2E test harness using `LB_TEST_ENV_FILE` + `lucebianca_test_e2e` (zero-touch main DB guarantee), `OrderRepository` & `UserRepository` decoupling from admin controllers, `Cache::get()` deserialization hardening (`allowed_classes => false`), effective sale price filtering, admin mutation cache invalidation, and standardized PowerShell runner scripts (`run-api.ps1`, `run-frontend.ps1`).
+- [`2026-10-25-invoice-pdf-renderer.md`](./decisions/2026-10-25-invoice-pdf-renderer.md) — P01 invoices: TCPDF 6.11.4 with embedded DejaVu fonts/Arabic shaping/bidi, focused `InvoicePdfRenderer`, metric/grapheme-safe wrapping, prepared 256×189 RGB logo, preserved owner/guest authorization and private headers; licensing, benchmark and `tc-lib-pdf` migration notes.
+- [`2026-10-25-notification-outbox.md`](./decisions/2026-10-25-notification-outbox.md) — P02 notifications: transactional `notification_outbox` + CLI worker, atomic checkout intent with aggregated low-stock mail, encrypted reset payloads (AES-256-GCM/HKDF), 15-minute recipient cooldown and supersession/expiry checks, retry/dead-letter/retention, at-least-once guarantees, monitoring, cron example and rollback.
+
+## architecture/
+- [`original-project-specification.md`](./architecture/original-project-specification.md) — original project specification and requirements baseline; historical reference material, not a statement of deployed state.
 
 ## analysis/
+- [`comprehensive-audit-and-roadmap.md`](./analysis/comprehensive-audit-and-roadmap.md) — baseline requirements-gap analysis and prioritized roadmap, retained as historical audit evidence.
 - [`analysis/2026-09-24-final-audit.md`](./analysis/2026-09-24-final-audit.md) — **point-in-time audit 2026-09-24** (historical §§1–9 preserved): architecture, implemented features, limitations, migrations `001`→`015` (18 tables), security findings resolved, remaining production blockers, safe verification commands, deployment checklist; plus dated §10 addendum for later changes.
 - [`analysis/2026-10-18-database-restoration-and-e2e-audit.md`](./analysis/2026-10-18-database-restoration-and-e2e-audit.md) — **point-in-time audit 2026-10-18**: comprehensive post-restoration verification (19 tables, 20 migrations), repository layer refactor, security enhancements, test evidence matrix (118 unit tests, 227 API tests, TypeScript 0 errors, 48 input tests, complete isolated COD order & admin journey), and deployment checklist.
+
+## technical-audit-issues/
+- [`technical-audit-issues/README.md`](./technical-audit-issues/README.md) — authoritative index for all 73 original audit IDs, active records, archived resolved records, and traceability.
+- [`technical-audit-issues/RESOLVED-ISSUES.md`](./technical-audit-issues/RESOLVED-ISSUES.md) — evidence-preserving archive for resolved issue IDs.
 
 ## runbooks/
 - [`runbooks/backup-and-restore.md`](./runbooks/backup-and-restore.md) — mysqldump/restore for the `lucebianca` DB: schedule + retention template, off-machine encryption, staging-first restore with verification queries.

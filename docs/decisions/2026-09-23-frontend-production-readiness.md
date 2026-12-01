@@ -3,6 +3,12 @@
 **Date:** 2026-09-23
 **Mode:** audit only — no branding changes, no invented business data. All placeholders made explicit with `TODO (launch)` and centralized in `frontend/src/lib/config.ts`.
 
+**Update 2026-11-03:** required `NEXT_PUBLIC_SITE_URL` and
+`NEXT_PUBLIC_API_URL` values now fail at the root-layout production boundary
+when they are malformed, local or non-HTTPS. Placeholder social links remain an
+optional one-time warning. The historical notes below describe the earlier
+warning-only behavior.
+
 ## 1) Inventory — every placeholder / local-dev value
 
 | Category | File:line (before) | Value (placeholder / local) | Branding impact | Status after |

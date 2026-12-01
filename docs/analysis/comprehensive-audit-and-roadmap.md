@@ -2,7 +2,7 @@
 
 **Date:** 2026-10-18  
 **Scope:** Full architectural audit, requirements gap analysis, and implementation roadmap for the Luce Bianca E-Commerce platform.  
-**Specification Reference:** [`lucebianca-project-full.md`](file:///c:/Users/ULTRA%20PC/Desktop/lucebianca/lucebianca-project-full.md)  
+**Specification Reference:** [`original-project-specification.md`](../architecture/original-project-specification.md)  
 **Agent Guidelines:** [`c:/Users/ULTRA PC/Desktop/lucebianca/.agent/`](file:///c:/Users/ULTRA%20PC/Desktop/lucebianca/.agent/)  
 **Current Git Baseline:** `bc6130e` (`docs(analysis): add post-restoration E2E audit and update documentation index`), clean working tree.  
 
@@ -33,7 +33,7 @@ The Luce Bianca E-Commerce project is in an **advanced, production-grade state o
 
 ## Part 2 — Original Specification Analysis
 
-The primary reference document [`lucebianca-project-full.md`](file:///c:/Users/ULTRA%20PC/Desktop/lucebianca/lucebianca-project-full.md) defines the complete vision for a luxury t-shirt brand in Casablanca, Morocco:
+The primary reference document [`original-project-specification.md`](../architecture/original-project-specification.md) defines the complete vision for a luxury t-shirt brand in Casablanca, Morocco:
 
 1. **Brand & Design Identity:** Classical luxury aesthetic, ornate serif typography (Playfair Display / Cormorant Garamond), custom-styled inputs (no generic browser defaults), subtle animations (Framer Motion), and Swiper galleries.
 2. **Storefront & Catalog:** Clean slugs, multi-image galleries, color/size selection, stock tracking, guest checkout, floating WhatsApp button, and Apple-style interactive header elements (cart dropdown, inline search).

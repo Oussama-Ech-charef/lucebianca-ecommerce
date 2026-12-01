@@ -1,5 +1,9 @@
 # Final audit — 2026-09-24 (read-only, no code changes)
 
+> **Documentation location note (2026-11-01):** The original specification
+> referenced by this historical audit is now maintained at
+> [`../architecture/original-project-specification.md`](../architecture/original-project-specification.md).
+
 **Date:** 2026-09-24
 **Scope:** read-only comparison of implementation vs `README.md:1`, `docs/README.md:1`, every `docs/decisions/*.md:1` (23 files, `2026-08-16` → `2026-09-24`), every `docs/runbooks/*.md:1` (3 files), `lucebianca-project-full.md:1` (638 lines, spec sections 1-12). No `git` writes, no DB commands, no destructive tests; only `php -l`, `npm run lint`, `npx tsc --noEmit --skipLibCheck`, `Select-String`/`Get-Content` read-only checks.
 
