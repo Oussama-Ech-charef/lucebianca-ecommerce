@@ -20,22 +20,22 @@ is the source of truth going forward.**
   Files must therefore stay idempotent (INFORMATION_SCHEMA guards).
 - `--dry-run` is fully read-only: it never creates `schema_migrations` and
   never executes anything.
-- Databases migrated manually before tracking existed are adopted with
-  `php api/scripts/migrate.php --baseline` (records without executing —
-  only when the schema already contains those effects; optional
-  `--baseline=01` prefix filter). The runner refuses to execute from scratch
+- Databases migrated manually before tracking existed can be adopted with
+  `php api/scripts/migrate.php --baseline` after its read-only capability and
+  checksum checks pass. Only the complete 026 snapshot contract is supported;
+  partial prefixes such as `--baseline=01` are rejected. The runner refuses to execute from scratch
   on a database that already holds tables but no history (override with
   `--force` after a backup).
 
-`../schema.sql` is the **snapshot for FRESH installs only** (now 19 tables, incl. `015` lookup_token + `016`–`021` columns/FK). See `docs/decisions/2026-09-21-order-payment-privacy.md` for order/payment privacy and `docs/decisions/2026-09-19-schema-drift-audit.md` for earlier drift.
+`../schema.sql` is the **snapshot for FRESH installs only** (23 tables, including the 027 review submission quota). The supported baseline records through 026; then run the migration runner to record/apply 027, which is safe against the already-imported snapshot.
 
 ## Two supported paths
 
-1. **Fresh install:** `mysql -u root -p < database/schema.sql` **only**. Do not replay `001`→`021` on an empty DB.
+1. **Fresh install:** import `database/schema.sql`; before using the tracked runner for later migrations, use the validated `--baseline` adoption described below. Do not replay `001`→`027` as a chain on an empty DB.
 2. **Upgrade existing DB:** after a backup, run `php api/scripts/migrate.php --dry-run` to review, then `php api/scripts/migrate.php` to apply pending files in order (tracked). Example: `mysql -u root -p lucebianca < database/migrations/015_add_orders_lookup_token.sql`.
 3. **Adopt a manually-migrated DB** (has tables, no `schema_migrations` rows): after verifying the schema already contains the effects, run `php api/scripts/migrate.php --baseline` to record history without executing. Never `--baseline` a database that is missing migrations — the missing schema will surface later as obscure runtime errors.
 
-**Why replaying `001`→`021` on an empty DB is NOT supported:** `010_add_newsletter_status_columns.sql:10` does `ALTER TABLE newsletter_subscribers ADD COLUMN is_active` without a guard — after `008` already created the table *with* `is_active`, `010` fails with `Duplicate column` by design (it documents the historical fix; the runner fails loudly there instead of silently skipping, so fresh installs must use the snapshot). `013_add_city_postal_to_orders.sql:14` uses `ADD COLUMN IF NOT EXISTS` (MySQL 8.0.23+ only) which is not portable to MariaDB 10.4 (the project's spec DB) — `014` uses `INFORMATION_SCHEMA`+`PREPARE` for both. The snapshot avoids both issues. `015` backfills `lookup_token` for existing rows and is safe to re-run.
+**Why historical replay on an empty DB is NOT supported:** `010_add_newsletter_status_columns.sql:10` adds a column already created by `008`, so the runner stops at the duplicate instead of silently skipping it. Migration `013` uses `ADD COLUMN IF NOT EXISTS`, documented by [MariaDB](https://mariadb.com/docs/server/reference/sql-statements/data-definition/alter/alter-table) but absent from the [MySQL 8.0 ALTER TABLE grammar](https://dev.mysql.com/doc/refman/8.0/en/alter-table.html); its historical header states the engine support incorrectly. `014` uses guarded statements, but does not automatically bypass a failure in an earlier pending migration. Do not rewrite applied historical files or assume the later repair runs after an earlier failure. Verify the engine and supported adoption path before upgrading.
 
 ## How to apply (upgrade)
 
@@ -44,7 +44,7 @@ From the project root, in order, only the files your DB has not yet applied:
 ```bash
 mysqldump -u root -p lucebianca > backup_$(date +%F).sql
 php api/scripts/migrate.php --dry-run   # review pending (read-only, touches nothing)
-php api/scripts/migrate.php             # apply 014→021 once each, tracked
+php api/scripts/migrate.php             # apply every pending migration through 027, tracked
 # Adopt a manually-migrated DB instead of executing (see path 3 above):
 php api/scripts/migrate.php --baseline
 # Legacy manual alternative (same order, one file at a time):
@@ -53,8 +53,9 @@ php api/scripts/migrate.php --baseline
 ```
 
 `schema_migrations` records filename + SHA-256 so re-runs skip applied files
-and warn on drift. Fresh installs still use `../schema.sql` (now 19 tables +
-shipping/reset/newsletter-audit/inventory-release columns).
+and warn on drift. Fresh installs use `../schema.sql` (23 tables, including
+the notification outbox and review quota). Snapshot adoption must verify migration effects;
+recording a baseline alone is not evidence that those effects exist.
 
 ### Manual checklist — which migrations has my DB applied?
 
@@ -90,9 +91,26 @@ SELECT INDEX_NAME, COLUMN_NAME FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SC
 
 -- Products
 SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'products' AND COLUMN_NAME = 'sale_price';
+
+-- Customer-session epoch (022)
+SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'credential_version';
+-- Expect credential_version INT UNSIGNED NOT NULL DEFAULT 0
+
+-- Payment attempts (023) and idempotent checkout requests (024)
+SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN ('payment_attempts', 'checkout_requests') ORDER BY TABLE_NAME;
+
+-- Immutable order-item snapshots (025)
+SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'order_items' AND COLUMN_NAME IN ('snapshot_version', 'product_id_at_purchase', 'product_name_at_purchase', 'product_slug_at_purchase', 'sku_at_purchase', 'size_at_purchase', 'color_at_purchase', 'image_url_at_purchase') ORDER BY ORDINAL_POSITION;
+
+-- Notification outbox and password-reset cooldown (026)
+SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'notification_outbox';
+SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'password_reset_issued_at';
+
+-- Durable review quota history (027)
+SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'review_submission_events';
 ```
 
-Compare output to `001`→`021` definitions. If unknown, treat as **unknown**.
+Compare output to `001`→`027` definitions. If unknown, treat as **unknown**.
 
 ## Current catalog
 
@@ -110,7 +128,7 @@ Compare output to `001`→`021` definitions. If unknown, treat as **unknown**.
 | `010_add_newsletter_status_columns.sql` | newsletter_subscribers.is_active/unsubscribed_at DATETIME — fails with Duplicate column after 008; do not replay on empty DB | applied — history preserved, not idempotent |
 | `011_add_sale_price_to_products.sql` | products.sale_price DECIMAL(10,2) NULL | applied |
 | `012_add_product_sizes_colors_tables.sql` | product_sizes / product_colors catalog tables | applied |
-| `013_add_city_postal_to_orders.sql` | orders.city VARCHAR(100) NOT NULL DEFAULT '' + postal_code VARCHAR(20) NOT NULL DEFAULT '' — uses ADD COLUMN IF NOT EXISTS (MySQL 8.0.23+ only) | applied — not portable to MariaDB, 014 provides portable guard |
+| `013_add_city_postal_to_orders.sql` | orders.city and postal_code; uses engine-specific ADD COLUMN IF NOT EXISTS | historical file/header retained; verify engine compatibility before execution; 014 does not bypass an earlier failure |
 | `014_schema_drift_repairs.sql` | Drift repairs for 006/007/008/010/013 portability + snapshot alignment; INFORMATION_SCHEMA+PREPARE, re-runnable, **UNTESTED** (no DB execution) | applied — after backup |
 | `015_add_orders_lookup_token.sql` | orders.lookup_token VARCHAR(64) NOT NULL UNIQUE — non-guessable guest lookup token (64 hex, 256-bit), backfilled via UUID, INFORMATION_SCHEMA guarded, **UNTESTED** | applied — current dev DB; verify/apply after backup elsewhere |
 | `016_add_orders_shipping_breakdown.sql` | orders.subtotal_amount + shipping_cost (authoritative totals, backfilled subtotal=total) — INFORMATION_SCHEMA guarded, re-runnable | applied — current dev DB; verify/apply after backup elsewhere |
@@ -119,10 +137,18 @@ Compare output to `001`→`021` definitions. If unknown, treat as **unknown**.
 | `019_create_schema_migrations.sql` | schema_migrations tracking table (filename + checksum, append-only) + `api/scripts/migrate.php` runner | applied — runner creates if missing |
 | `020_add_orders_inventory_released.sql` | orders.inventory_released_at DATETIME NULL (durable idempotent-release marker; additive, re-runnable) | applied — current dev DB; verify/apply after backup elsewhere |
 | `021_add_orders_coupon_fields.sql` | orders.coupon_id (nullable FK, ON DELETE SET NULL) + coupon_code snapshot + discount_amount; index `idx_orders_coupon`; INFORMATION_SCHEMA guarded, additive, re-runnable | applied — current dev DB (columns/index/FK verified 2026-10-19); verify/apply after backup elsewhere |
+| `022_add_users_credential_version.sql` | users.credential_version epoch (password reset revokes earlier access tokens); INFORMATION_SCHEMA guarded, additive, re-runnable | present in schema snapshot; verify/apply after backup elsewhere |
+| `023_add_payment_attempts.sql` | orders.payment_tracking_version + payment_attempts table (gateway attempts, reconciliation state); additive, re-runnable | present in schema snapshot; verify/apply after backup elsewhere |
+| `024_create_checkout_requests.sql` | checkout_requests idempotency-key/request hashes linked to orders; additive, re-runnable | present in schema snapshot; verify/apply after backup elsewhere |
+| `025_add_order_item_snapshots.sql` | order_items immutable identity/image snapshots + snapshot_version (backfill uses current catalog only); additive, re-runnable | present in schema snapshot; verify/apply after backup elsewhere |
+| `026_create_notification_outbox.sql` | notification_outbox (unique dedupe, lease/retry/dead-letter/retention indexes) + users.password_reset_issued_at cooldown anchor; INFORMATION_SCHEMA guarded, additive, re-runnable | applied to the local development database on 2026-11-03 after backup; other environments unverified |
+| `027_review_submission_quota.sql` | rolling review-submission history, per customer and product, with recent-review backfill | applied to the local development database on 2026-11-03 after backup; other environments unverified |
 
 Status in this catalog is environment-specific. It was verified read-only on
-2026-10-19 for the current development database: `schema_migrations` records
+2026-10-19 for the then-current development database: `schema_migrations` records
 `001`–`021`, and `orders` has the three `021` columns, `idx_orders_coupon`, and
-`fk_orders_coupon` with `ON DELETE SET NULL`. Always verify each deployment
-database independently with the checklist above before deploying code that
-expects newer columns.
+`fk_orders_coupon` with `ON DELETE SET NULL`. On 2026-11-03, the local database
+was backed up and migrations 026 and 027 were applied. A subsequent read-only
+check verified their tables, reset anchor and tracking entries; dry-run showed
+no pending migrations. This does not establish the state of another environment.
+Always verify each deployment database independently with the checklist above.

@@ -488,26 +488,59 @@ final class MigrationRunner
      * recording a migration whose statements never ran masks missing schema
      * and will surface later as obscure runtime errors.
      *
-     * @param string|null $onlyPrefix When set, only filenames starting with
-     *   this prefix are recorded (e.g. `--baseline=01` for the historical
-     *   range); otherwise every pending file is recorded.
+     * @param string|null $onlyPrefix Explicit supported migration-range
+     *   filename. The current manifest supports the final 026 snapshot only;
+     *   ambiguous prefixes are rejected rather than silently adopted.
      *
      * @return list<string> Recorded filenames, in order.
      */
     public function baseline(?string $onlyPrefix = null): array
     {
+        // This entire gate is read-only. Do not move ensureTrackingTable()
+        // above it: a rejected baseline must leave no migration-history write.
+        $range = $onlyPrefix ?? BaselineCapabilityValidator::RANGE;
+        if ($range !== BaselineCapabilityValidator::RANGE) {
+            throw new \RuntimeException('Baseline requires the explicit supported range ' . BaselineCapabilityValidator::RANGE . '.');
+        }
+        $migrationFiles = $this->listFiles();
+        $files = [];
+        foreach ($migrationFiles as $file) {
+            $files[$file['name']] = $file['checksum'];
+        }
+        $applied = $this->applied();
+        BaselineCapabilityValidator::assertValid($range, $this->baselineMetadata(), $files, $applied);
         $this->ensureTrackingTable();
 
         $recorded = [];
-        foreach ($this->pending() as $file) {
-            if ($onlyPrefix !== null && !str_starts_with($file['name'], $onlyPrefix)) {
-                continue;
-            }
+        foreach (BaselineCapabilityValidator::pendingForRange($range, $migrationFiles, $applied) as $file) {
             $this->recordApplied($file['name'], $file['checksum']);
             $recorded[] = $file['name'];
         }
 
         return $recorded;
+    }
+
+    /** @return array<string,mixed> Read-only INFORMATION_SCHEMA snapshot for baseline validation. */
+    private function baselineMetadata(): array
+    {
+        $metadata = ['tables' => [], 'columns' => [], 'indexes' => [], 'foreign_keys' => []];
+        $tables = $this->pdo->query("SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = DATABASE()");
+        foreach ($tables->fetchAll(\PDO::FETCH_ASSOC) as $row) $metadata['tables'][] = $row['TABLE_NAME'];
+        $columns = $this->pdo->query("SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE()");
+        foreach ($columns->fetchAll(\PDO::FETCH_ASSOC) as $row) $metadata['columns'][$row['TABLE_NAME']][$row['COLUMN_NAME']] = ['type' => $row['COLUMN_TYPE'], 'nullable' => $row['IS_NULLABLE'] === 'YES'];
+        $indexes = $this->pdo->query("SELECT TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX, COLUMN_NAME, NON_UNIQUE FROM INFORMATION_SCHEMA.STATISTICS WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX");
+        foreach ($indexes->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $entry =& $metadata['indexes'][$row['TABLE_NAME']][$row['INDEX_NAME']];
+            if (!isset($entry)) $entry = ['unique' => (int) $row['NON_UNIQUE'] === 0, 'columns' => []];
+            $entry['columns'][] = $row['COLUMN_NAME']; unset($entry);
+        }
+        $foreignKeys = $this->pdo->query("SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME, k.ORDINAL_POSITION, r.DELETE_RULE FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE k JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS r ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.TABLE_NAME = k.TABLE_NAME AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME WHERE k.CONSTRAINT_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION");
+        foreach ($foreignKeys->fetchAll(\PDO::FETCH_ASSOC) as $row) {
+            $entry =& $metadata['foreign_keys'][$row['TABLE_NAME']][$row['CONSTRAINT_NAME']];
+            if (!isset($entry)) $entry = ['columns' => [], 'ref_table' => $row['REFERENCED_TABLE_NAME'], 'ref_columns' => [], 'delete_rule' => $row['DELETE_RULE']];
+            $entry['columns'][] = $row['COLUMN_NAME']; $entry['ref_columns'][] = $row['REFERENCED_COLUMN_NAME']; unset($entry);
+        }
+        return $metadata;
     }
 
     /**

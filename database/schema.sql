@@ -2,8 +2,8 @@
 -- Luce Bianca — Database Schema
 -- Engine: InnoDB | Charset: utf8mb4 (full Arabic support)
 -- Source: lucebianca-project-full.md, section 4
--- Snapshot for FRESH installs only (now 19 tables, incl. 015 lookup_token + 016–021 columns/FK).
--- Do not replay migrations 001-021 on an empty DB.
+-- Snapshot for FRESH installs only (current schema, incl. 015–027).
+-- Do not replay migrations 001-027 on an empty DB.
 -- See database/migrations/README.md for the two supported paths.
 -- ============================================================
 
@@ -27,6 +27,7 @@ CREATE TABLE users (
   email_verification_expires_at DATETIME     NULL,                -- 005: 24 h expiry
   password_reset_hash          CHAR(64)      NULL,                -- 017: SHA-256 of one-time reset token, single-use
   password_reset_expires_at    DATETIME      NULL,                -- 017: 1 h expiry
+  password_reset_issued_at     DATETIME      NULL,                -- 026: last token issue; per-recipient cooldown anchor
   credential_version           INT UNSIGNED  NOT NULL DEFAULT 0,  -- 022: immediate customer access-token revocation
   created_at                   TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY uq_users_email (email),
@@ -240,6 +241,18 @@ CREATE TABLE reviews (
 -- ------------------------------------------------------------
 -- 12) wishlist: customer wishlist
 -- ------------------------------------------------------------
+CREATE TABLE review_submission_events (
+  id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  user_id INT UNSIGNED NOT NULL,
+  product_id INT UNSIGNED NOT NULL,
+  review_id INT UNSIGNED NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_review_submission_review (review_id),
+  KEY idx_review_submission_window (user_id, product_id, created_at),
+  CONSTRAINT fk_review_submission_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+  CONSTRAINT fk_review_submission_product FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE wishlist (
   id         INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   user_id    INT UNSIGNED NOT NULL,
@@ -373,3 +386,30 @@ CREATE TABLE checkout_requests (
   CONSTRAINT fk_checkout_requests_order FOREIGN KEY (order_id)
     REFERENCES orders(id) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
+
+-- 22) notification_outbox: durable delivery intent written with its source
+--     transaction; a CLI worker owns retries, leases and retention (026).
+--     Reset-token payloads are encrypted; no raw recipient or token is stored.
+CREATE TABLE notification_outbox (
+  id             BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  dedupe_key     CHAR(64)     NOT NULL,
+  event_type     VARCHAR(40)  NOT NULL,
+  aggregate_type VARCHAR(20)  NULL,
+  aggregate_id   BIGINT UNSIGNED NULL,
+  payload        MEDIUMTEXT   NULL,
+  status         VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts       TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  available_at   DATETIME     NOT NULL,
+  expires_at     DATETIME     NULL,
+  locked_by      VARCHAR(64)  NULL,
+  locked_until   DATETIME     NULL,
+  last_error     VARCHAR(64)  NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  completed_at   DATETIME     NULL,
+  UNIQUE KEY uq_notification_outbox_dedupe (dedupe_key),
+  KEY idx_notification_outbox_due (status, available_at),
+  KEY idx_notification_outbox_lease (status, locked_until),
+  KEY idx_notification_outbox_aggregate (aggregate_type, aggregate_id),
+  KEY idx_notification_outbox_retention (status, completed_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

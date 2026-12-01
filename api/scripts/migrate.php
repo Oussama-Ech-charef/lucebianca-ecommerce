@@ -4,7 +4,7 @@
  * Safe migration runner — applies pending database/migrations/*.sql once each.
  *
  * Usage:
- *   php api/scripts/migrate.php [--dry-run] [--baseline[=prefix]] [--force]
+ *   php api/scripts/migrate.php [--dry-run] [--baseline[=range]] [--force]
  *
  * Behavior:
  * - Scans database/migrations/*.sql in numeric order, skips filenames
@@ -20,11 +20,11 @@
  * - --dry-run is fully read-only: it never creates schema_migrations and
  *   never executes anything; it only lists pending files (+ statement
  *   counts) and checksum drift.
- * - --baseline records pending files as applied WITHOUT executing them, for
+ * - --baseline records a validated supported range as applied WITHOUT executing it, for
  *   adopting a database that was already migrated manually (the legacy
  *   `mysql < file.sql` path). Only use it when the schema already contains
- *   those migrations' effects. Optional =prefix limits adoption to matching
- *   filenames (e.g. --baseline=01 for the historical range).
+ *   those migrations' effects. The current validator supports only the full
+ *   026 snapshot range; prefixes are rejected rather than guessed.
  * - Fresh installs must use database/schema.sql (snapshot), not this runner:
  *   replaying 001→019 from scratch fails at 010 (duplicate column after 008
  *   — by design; see database/migrations/README.md). If the target database
@@ -48,14 +48,14 @@ Env::load(__DIR__ . '/../.env');
 $argvList = $argv ?? [];
 $dryRun = in_array('--dry-run', $argvList, true);
 $force = in_array('--force', $argvList, true);
-$baselinePrefix = null;
+$baselineRange = null;
 $baseline = false;
 foreach ($argvList as $arg) {
     if ($arg === '--baseline') {
         $baseline = true;
     } elseif (str_starts_with($arg, '--baseline=')) {
         $baseline = true;
-        $baselinePrefix = substr($arg, strlen('--baseline='));
+        $baselineRange = substr($arg, strlen('--baseline='));
     }
 }
 
@@ -113,10 +113,10 @@ register_shutdown_function(static function () use ($pdo, $lockName): void {
 });
 
 if ($baseline) {
-    $recorded = $runner->baseline($baselinePrefix);
+    $recorded = $runner->baseline($baselineRange);
     if ($recorded === []) {
         echo "Baseline: nothing to record (no pending migrations"
-            . ($baselinePrefix !== null ? " with prefix '{$baselinePrefix}'" : '') . ").\n";
+            . ($baselineRange !== null ? " through range '{$baselineRange}'" : '') . ").\n";
         exit(0);
     }
     echo 'Baseline recorded (NOT executed — only use when the schema already contains these effects): '
