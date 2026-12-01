@@ -98,7 +98,7 @@ export function BulkSelectAll({ bulk, className = "" }: { bulk: BulkSelection; c
 export function BulkToolbar({ bulk, mobileClass = "md:hidden" }: { bulk: BulkSelection; mobileClass?: string }) {
   if (bulk.items.length === 0 && !bulk.summary) return null;
   const hasSelection = bulk.selected.length > 0;
-  return <div className="flex flex-wrap items-center gap-3">
+  return <div className="my-3 flex flex-wrap items-center gap-3">
     <span className={`${mobileClass} inline-flex items-center gap-2 text-sm text-neutral-700`}><BulkSelectAll bulk={bulk} />Select all shown</span>
     <button type="button" disabled={bulk.busy || !hasSelection} onClick={() => void bulk.removeSelected()}
       className={`min-h-9 rounded-lg px-3.5 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 ${

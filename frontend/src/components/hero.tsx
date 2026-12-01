@@ -140,7 +140,7 @@ function HeroMedia() {
       {showVideo || showPoster ? (
         <div
           aria-hidden="true"
-          className="absolute inset-0 bg-gradient-to-r from-neutral-950/85 via-neutral-950/55 to-neutral-950/25"
+          className="absolute inset-0 bg-gradient-to-r from-neutral-950/45 via-neutral-950/15 to-transparent"
         />
       ) : null}
 
@@ -159,16 +159,15 @@ function HeroMedia() {
             loading="lazy"
             className="pointer-events-none absolute -bottom-24 -right-20 h-80 w-[26rem] select-none object-cover opacity-15 motion-reduce:animate-none animate-watermark-drift sm:-bottom-48 sm:-right-24 sm:h-[48rem] sm:w-[72rem]"
           />
+          {/* Ambient light — an oversized, barely-there white radial drifting
+              across the hero (CSS keyframes in globals.css). Oversized so its
+              edges stay clipped while it moves; static under reduced motion. */}
+          <div
+            aria-hidden="true"
+            className="hero-light-sweep pointer-events-none absolute -inset-[35%] transform-gpu animate-light-sweep motion-reduce:animate-none"
+          />
         </>
       )}
-
-      {/* Ambient light — an oversized, barely-there white radial drifting
-          across the hero (CSS keyframes in globals.css). Oversized so its
-          edges stay clipped while it moves; static under reduced motion. */}
-      <div
-        aria-hidden="true"
-        className="hero-light-sweep pointer-events-none absolute -inset-[35%] transform-gpu animate-light-sweep motion-reduce:animate-none"
-      />
     </div>
   );
 }
