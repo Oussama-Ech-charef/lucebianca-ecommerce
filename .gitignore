@@ -8,7 +8,8 @@
 .env.*.local
 .env.production
 .env.development
-/api/config/database.php # if DB credentials are hardcoded here
+# Ignore legacy local credentials files, even though the API uses environment configuration.
+/api/config/database.php
 /api/config/secrets.php
 
 # --- Node.js / Next.js ---
@@ -71,6 +72,5 @@ api/storage/test-reports/*
 *.bak
 
 
-lucebianca-project-full.md
-docs/pr.txt
+tmp
 docs/technical-audit-issues

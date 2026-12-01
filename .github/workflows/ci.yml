@@ -1,0 +1,167 @@
+name: Luce Bianca CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+permissions:
+  contents: read
+
+jobs:
+  api-unit:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: mbstring, openssl, pdo_mysql
+          tools: composer:v2
+          coverage: none
+      - name: Install locked PHP dependencies
+        working-directory: api
+        run: composer install --no-interaction --prefer-dist --no-progress
+      - name: Validate PHP dependencies
+        working-directory: api
+        run: composer validate --no-check-publish
+      - name: Audit locked PHP dependencies
+        working-directory: api
+        run: composer audit --locked --no-interaction
+      - name: Run API unit tests
+        run: php api/tests/run-unit-tests.php
+      - name: Check environment configuration precedence
+        run: php api/tests/env-precedence-unit.php
+      - name: Check review rating boundaries
+        run: php api/tests/review-rating-unit.php
+      - name: Check authenticated review rating HTTP contract
+        run: node api/tests/review-rating-http-regressions.mjs
+      - name: Check Google token admission
+        run: php api/tests/google-token-unit.php
+      - name: Check independent rate-limit buckets
+        run: php api/tests/rate-limit-buckets-unit.php
+      - name: Check contact and newsletter route budgets
+        run: node api/tests/rate-limit-route-regressions.mjs
+      - name: Check request value types
+        run: php api/tests/input-type-unit.php
+      - name: Check authentication input types
+        run: php api/tests/auth-input-types-unit.php
+      - name: Check password byte boundaries
+        run: php api/tests/password-boundary-unit.php
+      - name: Check image sort-order bounds
+        run: php api/tests/image-sort-order-unit.php
+      - name: Check image upload sort-order preflight
+        run: php api/tests/image-upload-preflight-unit.php
+      - name: Check multipart image sort validation
+        run: node api/tests/image-upload-http-regressions.mjs
+      - name: Check coupon update invariants
+        run: php api/tests/coupon-atomic-unit.php
+      - name: Check checkout settings lock contract
+        run: php api/tests/settings-shared-lock-unit.php
+      - name: Check admin update outcomes
+        run: php api/tests/admin-update-existence-unit.php
+      - name: Check review pagination
+        run: php api/tests/review-pagination-unit.php
+      - name: Check cache maintenance
+        run: php api/tests/cache-maintenance-unit.php
+      - name: Check Cloudinary library contract
+        run: php api/tests/cloudinary-library-unit.php
+      - name: Check Windows API certificate configuration
+        run: ./api/tests/ca-launcher-unit.ps1
+      - name: Check owner size measurements
+        run: php api/tests/size-guide-unit.php
+      - name: Check delivery pricing by city
+        run: php api/tests/city-shipping-unit.php
+
+  frontend:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install locked frontend dependencies
+        run: npm ci
+      - name: Audit locked frontend dependencies
+        run: npm audit --package-lock-only --audit-level=high
+      - name: Type-check
+        run: npx tsc --noEmit --incremental false
+      - name: Lint
+        run: npx eslint src --no-cache
+      - name: Check storefront data contracts
+        run: node tests/storefront-data-regressions.mjs
+      - name: Check shipping policy presentation
+        run: node tests/shipping-policy-regressions.mjs
+      - name: Check product review initialization
+        run: node tests/reviews-initial-regressions.mjs
+      - name: Check footer social links
+        run: node tests/footer-social-regressions.mjs
+      - name: Check bounded pagination
+        run: node tests/pagination-regressions.mjs
+      - name: Check configuration diagnostics
+        run: node tests/config-regressions.mjs
+      - name: Check owner size measurements
+        run: node tests/size-guide-regressions.mjs
+      - name: Check admin session expiry
+        run: node tests/admin-expiry-regressions.mjs
+      - name: Check admin product deletion feedback
+        run: node tests/admin-product-delete-regressions.mjs
+      - name: Check shared action dialogs
+        run: node tests/action-dialog-regressions.mjs
+      - name: Check bulk deletion safeguards
+        run: node tests/bulk-delete-regressions.mjs
+      - name: Check payment polling lifecycle
+        run: node tests/sequential-poll-regressions.mjs
+      - name: Check API request deadlines
+        run: node tests/api-timeout-regressions.mjs
+      - name: Check wishlist identity binding
+        run: node tests/wishlist-identity-regressions.mjs
+      - name: Check invoice download identity
+        run: node tests/invoice-download-regressions.mjs
+      - name: Check shipping settings labels
+        env:
+          LB_BROWSER_EXECUTABLE: C:/Program Files/Google/Chrome/Application/chrome.exe
+        run: node tests/shipping-label-regressions.mjs
+      - name: Check cross-tab cart notifications
+        env:
+          LB_BROWSER_EXECUTABLE: C:/Program Files/Google/Chrome/Application/chrome.exe
+        run: node tests/cart-storage-events.mjs
+      - name: Check local same-site cookies
+        env:
+          LB_BROWSER_EXECUTABLE: C:/Program Files/Google/Chrome/Application/chrome.exe
+        run: node tests/same-site-cookie-regressions.mjs
+      - name: Run browser regressions against synthetic API
+        env:
+          NEXT_PUBLIC_API_URL: http://127.0.0.1:9099
+          LB_BROWSER_BASE_URL: http://127.0.0.1:3010
+          LB_BROWSER_EXECUTABLE: C:/Program Files/Google/Chrome/Application/chrome.exe
+        run: |
+          $server = Start-Process -FilePath node.exe -ArgumentList 'node_modules/next/dist/bin/next', 'dev', '-H', '127.0.0.1', '-p', '3010' -WindowStyle Hidden -PassThru
+          try {
+            $ready = $false
+            for ($attempt = 0; $attempt -lt 60; $attempt++) {
+              if ($server.HasExited) { throw 'Next server exited before becoming ready.' }
+              try {
+                Invoke-WebRequest -Uri 'http://127.0.0.1:3010/' -UseBasicParsing -TimeoutSec 3 | Out-Null
+                $ready = $true
+                break
+              } catch { Start-Sleep -Seconds 2 }
+            }
+            if (-not $ready) { throw 'Next server did not become ready.' }
+            node tests/dialog-regressions.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Dialog regression suite failed.' }
+            node tests/admin-option-recovery.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Admin option recovery suite failed.' }
+            node tests/checkout-regressions.mjs
+            if ($LASTEXITCODE -ne 0) { throw 'Checkout regression suite failed.' }
+          } finally {
+            if (-not $server.HasExited) { Stop-Process -Id $server.Id -Force }
+          }

@@ -10,11 +10,11 @@ lucebianca/
 ├── api/             # PHP REST API (OOP: Core / Controllers / Models / Repositories / Services)
 │   ├── public/      # index.php front controller + .htaccess
 │   ├── src/         # PSR-4 autoloaded classes  (App\)
-│   ├── config/      # database.example.php (real creds go in .env / config/database.php)
+│   ├── config/      # illustrative database.example.php (configure DB_* through environment or .env)
 │   ├── bootstrap.php
 │   └── routes.php   # every route is registered here (public + admin, see docs)
-├── database/        # schema.sql — snapshot for fresh installs (now 19 tables)
-│   └── migrations/  # 001→020 numbered, append-only (see database/migrations/README.md)
+├── database/        # schema.sql — snapshot for fresh installs (23 tables)
+│   └── migrations/  # 001→027 numbered, append-only (see database/migrations/README.md)
 └── docs/            # decisions, analysis, runbooks (see docs/README.md)
 ```
 
@@ -28,16 +28,16 @@ lucebianca/
 ## Requirements
 
 - Node.js >=20.9.0 (frontend/package.json `engines`, Next.js 16), npm
-- PHP 8.1+ with `ext-mbstring` and `ext-pdo_mysql`
+- PHP 8.1+ with `ext-mbstring`, `ext-openssl`, and `ext-pdo_mysql` (see Composer platform requirements)
 - MySQL 8 / MariaDB 10.4+
-- Composer (needed for Cloudinary image uploads; the manual PSR-4 autoloader supports the rest of the API)
+- Composer (installs the locked Cloudinary SDK and TCPDF invoice renderer)
 
 ## Setup
 
 ### 1. Database
 
 ```bash
-# Fresh install (19 tables, includes lookup_token, refresh_tokens, etc.)
+# Fresh install (23-table snapshot; review the migration guide before adoption)
 mysql -u root -p < database/schema.sql
 # Upgrade existing DB (after backup, apply only missing migrations in order)
 mysql -u root -p lucebianca < database/migrations/015_add_orders_lookup_token.sql
@@ -52,6 +52,15 @@ cp .env.example .env      # set DB credentials and generate JWT_SECRET (32+ rand
 composer install          # install Cloudinary dependency; commit the generated composer.lock
 php -S 127.0.0.1:8090 public/index.php
 ```
+
+On Windows, start the API from the project root with `./run-api.ps1` instead.
+Database connections read `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and
+`DB_PASS` from the process environment first, then `api/.env`. The file
+`api/config/database.example.php` is illustrative and is not loaded by the API.
+The launcher uses configured PHP certificate settings or Git for Windows'
+trusted CA bundle, so HTTPS integrations such as Cloudinary can verify TLS.
+If neither is available, set `LB_CA_BUNDLE` to a trusted PEM bundle before
+starting it. Restart the API after changing these settings.
 
 Smoke test: `curl http://127.0.0.1:8090/api/health`
 
@@ -78,9 +87,12 @@ See [`api/routes.php`](api/routes.php) (sole route registry) and `docs/decisions
 
 ## Docs
 
-- `docs/README.md` — index (decisions/analysis/runbooks)
+- [`docs/README.md`](docs/README.md) — documentation index
+- [`docs/architecture/original-project-specification.md`](docs/architecture/original-project-specification.md) — original requirements baseline
+- [`docs/analysis/comprehensive-audit-and-roadmap.md`](docs/analysis/comprehensive-audit-and-roadmap.md) — historical requirements-gap audit and roadmap
+- [`docs/technical-audit-issues/README.md`](docs/technical-audit-issues/README.md) — 73-ID technical-audit inventory and traceability
 - `docs/decisions/` — 27 dated notes (phase 1 → auth → schema drift `014` → error handling → model naming → order privacy `015` → admin settings → email/notification → frontend prod readiness → auth audit → payments/inventory + security hardening `2026-10-04`)
 - `docs/analysis/2026-09-24-final-audit.md` — point-in-time audit 2026-09-24 (architecture, features, limitations, migrations, security, blockers, verification, checklist) plus a dated addendum (§10) for later changes; historical sections are preserved as written
 - `docs/runbooks/` — backup/restore, uptime, https/security-headers
 
-Accurate as of the current implementation (19 tables, migrations `001`→`020`, `frontend/src/lib/config.ts` centralized placeholders).
+Repository snapshot: 23 tables and migrations `001`→`027`; deployed schema and operational services must be verified separately.

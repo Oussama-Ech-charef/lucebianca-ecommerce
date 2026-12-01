@@ -3,19 +3,18 @@
 /**
  * Database configuration — EXAMPLE.
  *
- * This file lives at api/config/database.example.php. The real values are
- * NOT committed to git (see .gitignore — "config/database.php" is ignored).
- * Create api/config/database.php from this template if you prefer hardcoded
- * credentials over the .env file. The simplest setup is to use .env only
- * and let App\Core\Database read from it — no file is needed here then.
+ * Illustrative configuration values only: App\Core\Database does not load
+ * this file or api/config/database.php. Configure DB_HOST, DB_PORT, DB_NAME,
+ * DB_USER and DB_PASS using process environment variables or api/.env (see
+ * api/.env.example). Process environment variables take precedence over .env.
  *
- * Expected structure if you create the real file:
+ * Illustrative structure:
  *
  *   return [
  *       'host' => '127.0.0.1',
  *       'port' => 3306,
  *       'database' => 'lucebianca',
- *       'username' => 'root',
+ *       'username' => 'lucebianca_app',
  *       'password' => '',
  *       'charset'  => 'utf8mb4',
  *   ];
@@ -25,7 +24,7 @@ return [
     'host' => getenv('DB_HOST') ?: '127.0.0.1',
     'port' => getenv('DB_PORT') ?: '3306',
     'database' => getenv('DB_NAME') ?: 'lucebianca',
-    'username' => getenv('DB_USER') ?: 'root',
+    'username' => getenv('DB_USER') ?: 'lucebianca_app',
     'password' => getenv('DB_PASS') ?: '',
     'charset'  => 'utf8mb4',
 ];
