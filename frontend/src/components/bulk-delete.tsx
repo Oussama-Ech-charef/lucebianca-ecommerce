@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useActionDialog } from "@/components/action-dialog";
+import { useToast } from "@/components/toast";
 import { adminRequest, getAdminSession } from "@/lib/admin";
 import { runBulkDelete, type BulkItem } from "@/lib/bulk-delete";
 
@@ -9,9 +10,9 @@ type Options = { items: BulkItem[]; label: string; path: string; scope?: string;
 
 export function useBulkDelete({ items, label, path, scope = "all", warning, onFinished }: Options) {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const [selection, setSelection] = useState<{ scope: string; ids: number[] }>({ scope, ids: [] });
   const [busy, setBusy] = useState(false);
-  const [summary, setSummary] = useState<string | null>(null);
   const active = useRef(true);
   const processing = useRef(false);
   const latest = useRef({ items, scope });
@@ -23,7 +24,6 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
       previousScope.current = scope;
       // Selection must never reappear after switching pages or filters.
       setSelection({ scope, ids: [] });
-      setSummary(null);
     }
   }, [scope]);
 
@@ -40,18 +40,17 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
   async function removeSelected() {
     if (processing.current || selected.length === 0) return;
     const session = getAdminSession();
-    if (!session) { setSummary("Please sign in again before deleting."); return; }
+    if (!session) { toast.error("Please sign in again before deleting."); return; }
     const chosen = selected.map((item) => ({ ...item }));
     const names = chosen.map((item) => `• ${item.label}`).join("\n");
     if (!(await confirmAction(`Delete ${chosen.length} selected ${label}? This cannot be undone.${warning ? `\n${warning}` : ""}\n\n${names}`))) return;
     if (!active.current || processing.current) return;
     if (getAdminSession()?.token !== session.token || latest.current.scope !== scope || chosen.some((item) => !latest.current.items.some((current) => current.id === item.id && current.label === item.label))) {
-      setSummary("The session or list changed. Review your selection and try again.");
+      toast.error("The session or list changed. Review your selection and try again.");
       return;
     }
     processing.current = true;
     setBusy(true);
-    setSummary(null);
     try {
       const result = await runBulkDelete(chosen,
         (id, signal) => adminRequest(`${path}/${id}`, session, { method: "DELETE", signal,
@@ -60,19 +59,24 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
       if (!active.current || latest.current.scope !== scope) return;
       const removed = [...result.deleted, ...result.missing].map((item) => item.id);
       setSelection({ scope, ids: [] });
-      setSummary([
+      const summaryText = [
         `${result.deleted.length} deleted.`,
         result.missing.length ? `${result.missing.length} already missing.` : "",
         result.blocked.length ? `Could not delete: ${result.blocked.map((item) => item.label).join(", ")}. These items are in use or protected.` : "",
         result.pending.length ? `Not confirmed: ${result.pending.map((item) => item.label).join(", ")}. ${result.reason ?? ""}` : "",
-      ].filter(Boolean).join(" "));
+      ].filter(Boolean).join(" ");
+      if (result.blocked.length > 0 || result.pending.length > 0) {
+        toast.error(summaryText);
+      } else {
+        toast.success(summaryText);
+      }
       onFinished(removed);
     } finally {
       processing.current = false;
       if (active.current) setBusy(false);
     }
   }
-  return { items, label, ids, selected, allSelected, busy, summary, toggle, toggleAll, removeSelected };
+  return { items, label, ids, selected, allSelected, busy, toggle, toggleAll, removeSelected };
 }
 
 export type BulkSelection = ReturnType<typeof useBulkDelete>;
@@ -96,7 +100,7 @@ export function BulkSelectAll({ bulk, className = "" }: { bulk: BulkSelection; c
 }
 
 export function BulkToolbar({ bulk, mobileClass = "md:hidden" }: { bulk: BulkSelection; mobileClass?: string }) {
-  if (bulk.items.length === 0 && !bulk.summary) return null;
+  if (bulk.items.length === 0) return null;
   const hasSelection = bulk.selected.length > 0;
   return <div className="my-3 flex flex-wrap items-center gap-3">
     <span className={`${mobileClass} inline-flex items-center gap-2 text-sm text-neutral-700`}><BulkSelectAll bulk={bulk} />Select all shown</span>
@@ -108,6 +112,5 @@ export function BulkToolbar({ bulk, mobileClass = "md:hidden" }: { bulk: BulkSel
       }`}>
       {bulk.busy ? "Deleting…" : `Delete selected (${bulk.selected.length})`}
     </button>
-    {bulk.summary && <p role="status" className="basis-full break-words text-sm text-neutral-800">{bulk.summary}</p>}
   </div>;
 }

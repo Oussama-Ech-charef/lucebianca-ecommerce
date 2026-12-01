@@ -2,6 +2,7 @@
 
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -34,6 +35,7 @@ type MessagesResponse = {
 
 export default function MessagesClient() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [loading, setLoading] = useState(true);
@@ -137,9 +139,13 @@ export default function MessagesClient() {
       }
 
       if (response.ok) {
+        toast.success("Message marked as read.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to mark message as read.");
       }
     } catch (err) {
+      toast.error("Failed to mark message as read.");
       console.error("Failed to mark as read", err);
     }
   }
@@ -166,9 +172,13 @@ export default function MessagesClient() {
       }
 
       if (response.ok) {
+        toast.success("Message deleted.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to delete message.");
       }
     } catch (err) {
+      toast.error("Failed to delete message.");
       console.error("Failed to delete message", err);
     }
   }

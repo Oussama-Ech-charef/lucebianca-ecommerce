@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api";
 import { useActionDialog } from "@/components/action-dialog";
 import GoogleSignInButton from "@/components/google-signin-button";
+import { useToast } from "@/components/toast";
 import {
   clearCustomerSession,
   fetchCustomerAccount,
@@ -40,6 +41,7 @@ const VERIFY_BANNER_DISMISS_KEY = "lucebianca:verify-banner-dismissed:v1";
 
 export default function AccountView() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const session = useCustomerSession();
   const [profile, setProfile] = useState<CustomerUser | null>(null);
@@ -63,7 +65,6 @@ export default function AccountView() {
     }
   });
   const [resending, setResending] = useState(false);
-  const [resendNotice, setResendNotice] = useState<string | null>(null);
   const [resendError, setResendError] = useState<string | null>(null);
 
   // Guard: reading localStorage directly honors a saved session on first
@@ -141,13 +142,12 @@ export default function AccountView() {
       return;
     }
     setResending(true);
-    setResendNotice(null);
     setResendError(null);
     try {
       await resendCustomerVerification(profile.email);
-      setResendNotice("A fresh verification email is on its way.");
+      toast.success("A fresh verification email is on its way.");
     } catch (err) {
-      setResendError(
+      toast.error(
         err instanceof Error
           ? err.message
           : "Could not resend the verification email. Try again.",
@@ -226,9 +226,6 @@ export default function AccountView() {
               <p role="alert" className="mt-2 text-sm text-red-700">
                 {resendError}
               </p>
-            )}
-            {resendNotice !== null && (
-              <p className="mt-2 text-sm text-green-800">{resendNotice}</p>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-4">

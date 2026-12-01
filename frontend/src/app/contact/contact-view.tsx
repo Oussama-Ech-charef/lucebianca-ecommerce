@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 
 import { submitContactMessage } from "@/lib/storefront";
 import { useCustomerSession } from "@/lib/customer-auth";
+import { useToast } from "@/components/toast";
 
 /**
  * /contact — working contact form with anti-spam protection.
@@ -23,6 +24,7 @@ const inputClass =
   "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function ContactView() {
+  const toast = useToast();
   const session = useCustomerSession();
   const isAuthenticated = session !== null;
   const user = session?.user ?? null;
@@ -31,15 +33,11 @@ export default function ContactView() {
   const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [website, setWebsite] = useState(""); // Honeypot field — bots fill it, humans never see it
-  const [status, setStatus] = useState<
-    "idle" | "submitting" | "success" | "error"
-  >("idle");
-  const [error, setError] = useState<string | null>(null);
+  const [status, setStatus] = useState<"idle" | "submitting">("idle");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setStatus("submitting");
-    setError(null);
 
     const trimmedMessage = message.trim();
 
@@ -50,21 +48,21 @@ export default function ContactView() {
       payloadName = user.name;
       payloadEmail = user.email;
       if (trimmedMessage === "") {
-        setStatus("error");
-        setError("Please enter your message.");
+        setStatus("idle");
+        toast.error("Please enter your message.");
         return;
       }
     } else {
       const trimmedName = name.trim();
       const trimmedEmail = email.trim();
       if (trimmedName === "" || trimmedEmail === "" || trimmedMessage === "") {
-        setStatus("error");
-        setError("Please fill in your name, email and message.");
+        setStatus("idle");
+        toast.error("Please fill in your name, email and message.");
         return;
       }
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-        setStatus("error");
-        setError("Please enter a valid email address.");
+        setStatus("idle");
+        toast.error("Please enter a valid email address.");
         return;
       }
       payloadName = trimmedName;
@@ -72,8 +70,8 @@ export default function ContactView() {
     }
 
     if (trimmedMessage.length < 10) {
-      setStatus("error");
-      setError("Message must be at least 10 characters.");
+      setStatus("idle");
+      toast.error("Message must be at least 10 characters.");
       return;
     }
 
@@ -91,10 +89,11 @@ export default function ContactView() {
       setEmail("");
       setMessage("");
       setWebsite("");
-      setStatus("success");
+      setStatus("idle");
+      toast.success("Message sent. Thanks for reaching out — we'll reply to your email shortly.");
     } catch (err) {
-      setStatus("error");
-      setError(
+      setStatus("idle");
+      toast.error(
         err instanceof Error ? err.message : "Your message could not be sent. Please try again.",
       );
     }
@@ -107,18 +106,6 @@ export default function ContactView() {
         Questions about an order, a product, or anything else? Send us a
         message and we&rsquo;ll get back to you.
       </p>
-
-      {status === "success" ? (
-        <div
-          role="status"
-          className="mt-8 rounded-lg border border-green-200 bg-green-50 px-4 py-4 text-sm text-green-700"
-        >
-          <p className="font-medium">Message sent</p>
-          <p className="mt-1">
-            Thanks for reaching out — we&rsquo;ll reply to your email shortly.
-          </p>
-        </div>
-      ) : null}
 
       <form onSubmit={handleSubmit} className="mt-8" noValidate>
         {/* Honeypot field — hidden from real users, but bots will fill it */}
@@ -191,15 +178,6 @@ export default function ContactView() {
           onChange={(event) => setMessage(event.target.value)}
           className={inputClass}
         />
-
-        {status === "error" ? (
-          <p
-            role="alert"
-            className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
-          >
-            {error}
-          </p>
-        ) : null}
 
         <button
           type="submit"

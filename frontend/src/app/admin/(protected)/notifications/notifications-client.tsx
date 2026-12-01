@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { adminRequest, clearAdminSession, getAdminSession } from "@/lib/admin";
 import { formatPrice } from "@/lib/storefront";
+import { useToast } from "@/components/toast";
 
 type PendingOrder = {
   id: number;
@@ -70,6 +71,7 @@ function formatDateTime(value: string): string {
 }
 
 export default function NotificationsClient() {
+  const toast = useToast();
   const router = useRouter();
   const [filter, setFilter] = useState<FilterKind>("all");
   const [loading, setLoading] = useState(true);
@@ -210,10 +212,13 @@ export default function NotificationsClient() {
         return;
       }
       if (response.ok) {
+        toast.success("Notification updated.");
         setReloadKey((k) => k + 1);
+      } else {
+        toast.error("Action failed. Please try again.");
       }
     } catch {
-      setError("Action failed. Please try again.");
+      toast.error("Action failed. Please try again.");
     } finally {
       setBusyKey(null);
     }

@@ -3,6 +3,7 @@
 import { useActionDialog } from "@/components/action-dialog";
 import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -84,11 +85,11 @@ async function readErrorMessage(
 
 export default function CouponsClient() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [coupons, setCoupons] = useState<Coupon[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -165,14 +166,12 @@ export default function CouponsClient() {
       is_active: coupon.is_active === 1,
     });
     setError(null);
-    setSuccess(null);
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setSuccess(null);
 
     const session = getAdminSession();
     if (session === null) {
@@ -203,17 +202,17 @@ export default function CouponsClient() {
         return;
       }
       if (!response.ok) {
-        setError(
+        toast.error(
           await readErrorMessage(response, "Failed to save the coupon."),
         );
         return;
       }
 
-      setSuccess(editingId ? "Coupon updated." : "Coupon created.");
+      toast.success(editingId ? "Coupon updated." : "Coupon created.");
       resetForm();
       setReloadKey((key) => key + 1);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save the coupon.");
+      toast.error(err instanceof Error ? err.message : "Failed to save the coupon.");
     } finally {
       setSubmitting(false);
     }
@@ -236,7 +235,6 @@ export default function CouponsClient() {
 
     setDeletingId(coupon.id);
     setError(null);
-    setSuccess(null);
     try {
       const response = await adminRequest(
         `/api/admin/coupons/${coupon.id}`,
@@ -248,7 +246,7 @@ export default function CouponsClient() {
         return;
       }
       if (!response.ok) {
-        setError(
+        toast.error(
           await readErrorMessage(response, "Failed to delete the coupon."),
         );
         return;
@@ -256,10 +254,10 @@ export default function CouponsClient() {
       if (editingId === coupon.id) {
         resetForm();
       }
-      setSuccess(`Coupon "${coupon.code}" deleted.`);
+      toast.success(`Coupon "${coupon.code}" deleted.`);
       setReloadKey((key) => key + 1);
     } catch (err) {
-      setError(
+      toast.error(
         err instanceof Error ? err.message : "Failed to delete the coupon.",
       );
     } finally {
@@ -289,14 +287,6 @@ export default function CouponsClient() {
           className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
         >
           {error}
-        </p>
-      ) : null}
-      {success ? (
-        <p
-          role="status"
-          className="mt-4 rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700"
-        >
-          {success}
         </p>
       ) : null}
 

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 
 import { ApiError } from "@/lib/api";
 import { subscribeToNewsletter } from "@/lib/storefront";
+import { useToast } from "@/components/toast";
 
 /**
  * Newsletter signup for the footer — POST /api/newsletter/subscribe via the
@@ -17,15 +18,11 @@ import { subscribeToNewsletter } from "@/lib/storefront";
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-type Notice = {
-  tone: "success" | "info" | "error";
-  message: string;
-};
-
 export default function NewsletterForm() {
+  const toast = useToast();
   const [email, setEmail] = useState("");
   const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
+  const [hasError, setHasError] = useState(false);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -35,41 +32,38 @@ export default function NewsletterForm() {
 
     const trimmed = email.trim();
     if (trimmed === "") {
-      setNotice({ tone: "error", message: "Please enter your email address." });
+      setHasError(true);
+      toast.error("Please enter your email address.");
       return;
     }
     if (!EMAIL_PATTERN.test(trimmed)) {
-      setNotice({
-        tone: "error",
-        message: "That email address doesn't look right — please check it.",
-      });
+      setHasError(true);
+      toast.error("That email address doesn't look right — please check it.");
       return;
     }
 
     setSubmitting(true);
-    setNotice(null);
+    setHasError(false);
 
     try {
       const response = await subscribeToNewsletter(trimmed);
-      setNotice({
-        tone: response.data.subscribed ? "success" : "info",
-        message: response.data.message,
-      });
+      if (response.data.subscribed) {
+        toast.success(response.data.message);
+      } else {
+        toast.info(response.data.message);
+      }
       setEmail("");
     } catch (err) {
-      setNotice({
-        tone: "error",
-        message:
-          err instanceof ApiError
-            ? err.message
-            : "Could not subscribe right now. Please try again.",
-      });
+      setHasError(true);
+      const msg =
+        err instanceof ApiError
+          ? err.message
+          : "Could not subscribe right now. Please try again.";
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
   }
-
-  const hasError = notice?.tone === "error";
 
   return (
     <div>
@@ -99,7 +93,6 @@ export default function NewsletterForm() {
             onChange={(event) => setEmail(event.target.value)}
             disabled={submitting}
             aria-invalid={hasError}
-            aria-describedby={notice ? "newsletter-notice" : undefined}
             className="w-full min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1 disabled:bg-neutral-50"
           />
           <button
@@ -111,29 +104,6 @@ export default function NewsletterForm() {
           </button>
         </div>
       </form>
-
-      {notice !== null &&
-        (notice.tone === "error" ? (
-          <p
-            key="notice-error"
-            id="newsletter-notice"
-            role="alert"
-            className="mt-3 text-sm text-red-700"
-          >
-            {notice.message}
-          </p>
-        ) : (
-          <p
-            key="notice-ok"
-            id="newsletter-notice"
-            role="status"
-            className={`mt-3 text-sm ${
-              notice.tone === "success" ? "text-green-800" : "text-neutral-600"
-            }`}
-          >
-            {notice.message}
-          </p>
-        ))}
     </div>
   );
 }

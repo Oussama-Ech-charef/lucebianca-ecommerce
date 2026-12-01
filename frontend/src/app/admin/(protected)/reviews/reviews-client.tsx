@@ -2,6 +2,7 @@
 
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -38,6 +39,7 @@ type ReviewsResponse = {
 
 export default function ReviewsClient() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [reviews, setReviews] = useState<Review[]>([]);
   const [loading, setLoading] = useState(true);
@@ -147,9 +149,13 @@ export default function ReviewsClient() {
       }
 
       if (response.ok) {
+        toast.success("Review approved.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to approve review.");
       }
     } catch (err) {
+      toast.error("Failed to approve review.");
       console.error("Failed to approve review", err);
     }
   }
@@ -172,9 +178,13 @@ export default function ReviewsClient() {
       }
 
       if (response.ok) {
+        toast.success("Review rejected.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to reject review.");
       }
     } catch (err) {
+      toast.error("Failed to reject review.");
       console.error("Failed to reject review", err);
     }
   }
@@ -197,9 +207,13 @@ export default function ReviewsClient() {
       }
 
       if (response.ok) {
+        toast.success("Review deleted.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to delete review.");
       }
     } catch (err) {
+      toast.error("Failed to delete review.");
       console.error("Failed to delete review", err);
     }
   }

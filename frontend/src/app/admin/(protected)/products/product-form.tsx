@@ -3,6 +3,7 @@
 import { useActionDialog } from "@/components/action-dialog";
 import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -63,6 +64,7 @@ function validateVariant(variant: Variant): Record<string, string> {
 
 export default function ProductForm({ productId }: ProductFormProps) {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const isEdit = productId !== undefined;
 
@@ -105,7 +107,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [mainSelectedIndex, setMainSelectedIndex] = useState<number | null>(null);
   const [imageUploading, setImageUploading] = useState(false);
   const [imageError, setImageError] = useState<string | null>(null);
-  const [imageSuccess, setImageSuccess] = useState<string | null>(null);
   const variantBulk = useBulkDelete({ scope: String(productId ?? "new"), label: "variants", path: "/api/admin/variants",
     items: existingVariants.flatMap((variant) => variant.id ? [{ id: variant.id, label: `${variant.size} / ${variant.color} (${variant.sku})` }] : []),
     warning: "Variants linked to orders cannot be deleted.",
@@ -131,7 +132,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
     event.target.value = "";
     if (files.length === 0) return;
 
-    setImageSuccess(null);
     const valid: File[] = [];
     const rejected: string[] = [];
 
@@ -177,7 +177,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
       return prev;
     });
     setImageError(null);
-    setImageSuccess(null);
   }
 
   async function handleImageUpload() {
@@ -200,7 +199,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
     setImageUploading(true);
     setImageError(null);
-    setImageSuccess(null);
 
     try {
       const csrfToken = await fetchCsrfToken();
@@ -251,18 +249,18 @@ export default function ProductForm({ productId }: ProductFormProps) {
         }
         setSelectedFiles([]);
         setMainSelectedIndex(null);
-        setImageSuccess(
+        toast.success(
           `Uploaded ${returnedImages.length || selectedFiles.length} image(s) successfully.`
         );
       } else if (response.status === 422) {
         const errs = result?.errors as Record<string, string> | undefined;
         const firstErr = errs ? Object.values(errs)[0] : null;
-        setImageError(firstErr || result?.error || "Validation failed. Check file types and sizes.");
+        toast.error(firstErr || result?.error || "Validation failed. Check file types and sizes.");
       } else {
-        setImageError(result?.error || "Failed to upload images.");
+        toast.error(result?.error || "Failed to upload images.");
       }
     } catch (err) {
-      setImageError(err instanceof Error ? err.message : "Failed to upload images.");
+      toast.error(err instanceof Error ? err.message : "Failed to upload images.");
     } finally {
       setImageUploading(false);
     }
@@ -458,17 +456,23 @@ export default function ProductForm({ productId }: ProductFormProps) {
         setNewVariant({ size: "", color: "", sku: "", price: "", stock_quantity: 0 });
         setShowNewVariantForm(false);
         setVariantErrors({});
+        toast.success("Variant created.");
       } else if (response.status === 422) {
         const result = await response.json();
         setVariantErrors(result.errors || {});
         setError("Validation failed. Please check the variant fields.");
+        toast.error("Validation failed. Please check the variant fields.");
       } else if (response.status === 409) {
         setError("A variant SKU or size/color combination already exists.");
+        toast.error("A variant SKU or size/color combination already exists.");
       } else {
         setError("Failed to create variant.");
+        toast.error("Failed to create variant.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create variant");
+      const msg = err instanceof Error ? err.message : "Failed to create variant";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -540,21 +544,31 @@ export default function ProductForm({ productId }: ProductFormProps) {
         }
         setStockConflictId(null);
         setError(null);
+        toast.success("Variant updated.");
       } else if (response.status === 422) {
         const result = await response.json();
         setError("Validation failed. Please check the variant fields.");
+        toast.error("Validation failed. Please check the variant fields.");
         console.error(result.errors);
       } else if (response.status === 409) {
         const result = await response.json().catch(() => null);
         if (result?.code === "stock_changed") {
           setStockConflictId(variant.id);
-          setError("Stock changed since this product was loaded. Reload current stock and review your edit before saving again.");
-        } else setError("A variant SKU or size/color combination already exists.");
+          const msg = "Stock changed since this product was loaded. Reload current stock and review your edit before saving again.";
+          setError(msg);
+          toast.error(msg);
+        } else {
+          setError("A variant SKU or size/color combination already exists.");
+          toast.error("A variant SKU or size/color combination already exists.");
+        }
       } else {
         setError("Failed to update variant.");
+        toast.error("Failed to update variant.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update variant");
+      const msg = err instanceof Error ? err.message : "Failed to update variant";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -586,13 +600,18 @@ export default function ProductForm({ productId }: ProductFormProps) {
       }
       if (response.status === 204 || response.ok) {
         setExistingVariants(existingVariants.filter((v) => v.id !== variant.id));
+        toast.success("Variant deleted.");
       } else if (response.status === 409) {
         setError("Variant has been ordered and cannot be deleted.");
+        toast.error("Variant has been ordered and cannot be deleted.");
       } else {
         setError("Failed to delete variant.");
+        toast.error("Failed to delete variant.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete variant");
+      const msg = err instanceof Error ? err.message : "Failed to delete variant";
+      setError(msg);
+      toast.error(msg);
     }
   }
 
@@ -678,6 +697,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
 
       if (response.ok) {
         const result = await response.json().catch(() => null);
+        toast.success(isEdit ? "Product updated." : "Product created.");
         if (!isEdit && result?.data?.id) {
           router.push(`/admin/products/${result.data.id}`);
         } else {
@@ -687,13 +707,18 @@ export default function ProductForm({ productId }: ProductFormProps) {
         const result = await response.json();
         setErrors(result.errors || {});
         setError("Validation failed. Please check the form.");
+        toast.error("Validation failed. Please check the form.");
       } else if (response.status === 409) {
         setError("Slug or SKU already exists.");
+        toast.error("Slug or SKU already exists.");
       } else {
         setError("Failed to save product.");
+        toast.error("Failed to save product.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save product");
+      const msg = err instanceof Error ? err.message : "Failed to save product";
+      setError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -962,7 +987,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
                           setSelectedFiles([]);
                           setMainSelectedIndex(null);
                           setImageError(null);
-                          setImageSuccess(null);
                         }}
                         disabled={imageUploading}
                         className="rounded-lg border border-neutral-300 px-4 py-2 text-sm font-medium hover:bg-neutral-50 disabled:opacity-50"
@@ -978,11 +1002,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
                   {imageError && (
                     <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
                       {imageError}
-                    </div>
-                  )}
-                  {imageSuccess && (
-                    <div className="rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
-                      {imageSuccess}
                     </div>
                   )}
                 </div>

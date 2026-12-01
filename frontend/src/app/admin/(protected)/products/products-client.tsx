@@ -2,6 +2,7 @@
 
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -38,6 +39,7 @@ type ProductsResponse = {
 
 export default function ProductsClient() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
@@ -187,9 +189,13 @@ export default function ProductsClient() {
       }
 
       if (response.ok) {
+        toast.success(currentStatus === 1 ? "Product deactivated." : "Product activated.");
         setReloadKey((key) => key + 1);
+      } else {
+        toast.error("Failed to update product status.");
       }
     } catch (err) {
+      toast.error("Failed to update product status.");
       console.error("Failed to toggle product status", err);
     }
   }
@@ -225,17 +231,26 @@ export default function ProductsClient() {
       }
 
       if (response.ok) {
+        toast.success(`Product "${productName}" deleted.`);
         if (products.length === 1 && page > 1) setPage((current) => current - 1);
         else setReloadKey((key) => key + 1);
       } else if (response.status === 409) {
-        setDeleteError("This product has been ordered and cannot be deleted. Deactivate it instead.");
+        const msg = "This product has been ordered and cannot be deleted. Deactivate it instead.";
+        setDeleteError(msg);
+        toast.error(msg);
       } else if (response.status === 404) {
-        setDeleteError("This product no longer exists. The list has been refreshed.");
+        const msg = "This product no longer exists. The list has been refreshed.";
+        setDeleteError(msg);
+        toast.error(msg);
         setReloadKey((key) => key + 1);
       } else if (response.status === 403) {
-        setDeleteError("Could not authorize this action. Refresh the page and try again.");
+        const msg = "Could not authorize this action. Refresh the page and try again.";
+        setDeleteError(msg);
+        toast.error(msg);
       } else {
-        setDeleteError("Could not confirm whether the product was deleted. Refresh the list and check before retrying.");
+        const msg = "Could not confirm whether the product was deleted. Refresh the list and check before retrying.";
+        setDeleteError(msg);
+        toast.error(msg);
       }
     } catch {
       setDeleteError("Could not reach the server. Refresh the list and check whether the product was deleted before retrying.");

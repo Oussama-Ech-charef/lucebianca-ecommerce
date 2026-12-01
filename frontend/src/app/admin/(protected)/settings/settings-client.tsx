@@ -13,6 +13,7 @@ import SizeGuideEditor from "./size-guide-editor";
 import { readSizeGuide, type SizeGuideRow } from "@/lib/size-guide";
 import CityRatesEditor from "./city-rates-editor";
 import { readCityRates, type CityRate } from "@/lib/shipping-cities";
+import { useToast } from "@/components/toast";
 
 type Settings = Record<string, string>;
 export type SettingsTab =
@@ -25,11 +26,11 @@ export type SettingsTab =
 
 export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
   const router = useRouter();
+  const toast = useToast();
   const [settings, setSettings] = useState<Settings>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
   const [sizeRows, setSizeRows] = useState<SizeGuideRow[]>([]);
   const [cityRates, setCityRates] = useState<CityRate[]>([]);
   const [localTab, setLocalTab] = useState<SettingsTab>("store");
@@ -91,12 +92,11 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
   async function handleSave() {
     setSaving(true);
     setError(null);
-    setSuccess(false);
 
     try {
       const session = getAdminSession();
       if (session === null) {
-        setError("Your session has expired. Please sign in again.");
+        toast.error("Your session has expired. Please sign in again.");
         clearAdminSession();
         router.replace("/admin/login");
         setSaving(false);
@@ -109,22 +109,21 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
       });
 
       if (response.status === 401) {
-        setError("Your session has expired. Please sign in again.");
+        toast.error("Your session has expired. Please sign in again.");
         clearAdminSession();
         router.replace("/admin/login");
         return;
       }
 
       if (response.ok) {
-        setSuccess(true);
-        setTimeout(() => setSuccess(false), 3000);
+        toast.success("Settings saved successfully!");
       } else {
         const failure = await response.json().catch(() => null);
         const details = failure?.errors ? Object.values(failure.errors).filter((value) => typeof value === "string").join(" ") : "";
         throw new Error(details || "Failed to save settings. Please try again.");
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save settings");
+      toast.error(err instanceof Error ? err.message : "Failed to save settings");
     } finally {
       setSaving(false);
     }
@@ -149,12 +148,6 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
       {error && (
         <div className="mb-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
           {error}
-        </div>
-      )}
-
-      {success && (
-        <div className="mb-4 rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700">
-          Settings saved successfully!
         </div>
       )}
 

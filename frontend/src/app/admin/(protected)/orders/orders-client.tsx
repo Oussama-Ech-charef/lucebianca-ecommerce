@@ -2,6 +2,7 @@
 
 import { useActionDialog } from "@/components/action-dialog";
 import CustomSelect from "@/components/custom-select";
+import { useToast } from "@/components/toast";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -157,6 +158,7 @@ type Meta = { page: number; per_page: number; total: number; pages: number };
  */
 export default function OrdersClient() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [orders, setOrders] = useState<AdminOrder[]>([]);
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -172,7 +174,6 @@ export default function OrdersClient() {
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   const [updatingId, setUpdatingId] = useState<number | null>(null);
-  const [updateError, setUpdateError] = useState<string | null>(null);
 
   const orderContainerRef = useRef<HTMLDivElement | null>(null);
   const orderDialogRef = useRef<HTMLDivElement | null>(null);
@@ -265,12 +266,11 @@ export default function OrdersClient() {
         return;
       }
       if (getAdminSession()?.token !== token) {
-        setUpdateError("Your session changed. Please reload the page before updating this order.");
+        toast.error("Your session changed. Please reload the page before updating this order.");
         return;
       }
     }
     setUpdatingId(orderId);
-    setUpdateError(null);
     try {
       const response = await updateAdminOrder(orderId, { status }, token);
       setOrders((current) =>
@@ -289,16 +289,17 @@ export default function OrdersClient() {
           ? { ...current, status: response.data.status }
           : current,
       );
+      toast.success(`Order #${orderId} updated to ${STATUS_LABELS[response.data.status]}.`);
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
         redirectToLogin();
         return;
       }
-      setUpdateError(
+      const msg =
         error instanceof Error
           ? error.message
-          : "Failed to update the order status.",
-      );
+          : "Failed to update the order status.";
+      toast.error(msg);
     } finally {
       setUpdatingId(null);
     }
@@ -449,15 +450,6 @@ export default function OrdersClient() {
           </button>
         ))}
       </div>
-
-      {updateError !== null && (
-        <p
-          role="alert"
-          className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700"
-        >
-          {updateError}
-        </p>
-      )}
 
       {listError !== null && (
         <p
@@ -713,7 +705,6 @@ export default function OrdersClient() {
                           if (!token) return;
                           const next = e.target.value as PaymentStatus;
                           setUpdatingId(detail.id);
-                          setUpdateError(null);
                           try {
                             const res = await updateAdminOrder(
                               detail.id,
@@ -728,10 +719,11 @@ export default function OrdersClient() {
                                   : o,
                               ),
                             );
+                            toast.success(`Order #${detail.id} payment marked as ${PAYMENT_STATUS_LABELS[res.data.payment_status]}.`);
                           } catch (err) {
-                            setUpdateError(
-                              err instanceof Error ? err.message : "Failed to update payment status.",
-                            );
+                            const msg =
+                              err instanceof Error ? err.message : "Failed to update payment status.";
+                            toast.error(msg);
                           } finally {
                             setUpdatingId(null);
                           }

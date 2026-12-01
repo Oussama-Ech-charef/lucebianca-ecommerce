@@ -2,6 +2,7 @@
 
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -34,7 +35,8 @@ type Color = {
 };
 
 export default function CategoriesClient() {
-  const { confirmAction, showNotice } = useActionDialog();
+  const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
@@ -65,8 +67,6 @@ export default function CategoriesClient() {
   const [colorsLoading, setColorsLoading] = useState(true);
   const [sizeName, setSizeName] = useState("");
   const [colorName, setColorName] = useState("");
-  const [sizeError, setSizeError] = useState<string | null>(null);
-  const [colorError, setColorError] = useState<string | null>(null);
   const [sizeSubmitting, setSizeSubmitting] = useState(false);
   const [colorSubmitting, setColorSubmitting] = useState(false);
 
@@ -163,7 +163,6 @@ export default function CategoriesClient() {
 
   async function fetchSizes() {
     setSizesLoading(true);
-    setSizeError(null);
     try {
       const session = getAdminSession();
       if (session === null) return;
@@ -176,7 +175,7 @@ export default function CategoriesClient() {
       const data = await res.json();
       setSizes(data.data || []);
     } catch (err) {
-      setSizeError(err instanceof Error ? err.message : "Failed to load sizes");
+      toast.error(err instanceof Error ? err.message : "Failed to load sizes");
     } finally {
       setSizesLoading(false);
     }
@@ -184,7 +183,6 @@ export default function CategoriesClient() {
 
   async function fetchColors() {
     setColorsLoading(true);
-    setColorError(null);
     try {
       const session = getAdminSession();
       if (session === null) return;
@@ -197,7 +195,7 @@ export default function CategoriesClient() {
       const data = await res.json();
       setColors(data.data || []);
     } catch (err) {
-      setColorError(err instanceof Error ? err.message : "Failed to load colors");
+      toast.error(err instanceof Error ? err.message : "Failed to load colors");
     } finally {
       setColorsLoading(false);
     }
@@ -251,12 +249,13 @@ export default function CategoriesClient() {
       }
 
       if (response.ok) {
+        toast.success(editId !== null ? "Category updated." : "Category created.");
         cancelForm();
         fetchCategories();
       } else {
         const data = await response.json().catch(() => null);
         const msg = data?.errors?.name || data?.error || "Failed to save category";
-        await showNotice(String(msg));
+        toast.error(String(msg));
       }
     } catch (err) {
       console.error("Failed to save category", err);
@@ -287,23 +286,26 @@ export default function CategoriesClient() {
       }
 
       if (response.ok) {
+        toast.success(`Category "${name}" deleted.`);
         fetchCategories();
+      } else {
+        toast.error("Failed to delete category.");
       }
     } catch (err) {
+      toast.error("Failed to delete category.");
       console.error("Failed to delete category", err);
     }
   }
 
   async function handleCreateSize(e: React.FormEvent) {
     e.preventDefault();
-    setSizeError(null);
     const trimmed = sizeName.trim();
     if (!trimmed) {
-      setSizeError("Name is required.");
+      toast.error("Name is required.");
       return;
     }
     if (trimmed.length > 50) {
-      setSizeError("Name must be at most 50 characters.");
+      toast.error("Name must be at most 50 characters.");
       return;
     }
     const session = getAdminSession();
@@ -323,13 +325,16 @@ export default function CategoriesClient() {
       }
       if (res.ok) {
         setSizeName("");
+        toast.success(`Size "${trimmed}" created.`);
         fetchSizes();
       } else {
         const data = await res.json().catch(() => null);
-        setSizeError(data?.errors?.name || data?.error || "Failed to create size");
+        const msg = data?.errors?.name || data?.error || "Failed to create size";
+        toast.error(msg);
       }
     } catch (err) {
-      setSizeError(err instanceof Error ? err.message : "Failed to create size");
+      const msg = err instanceof Error ? err.message : "Failed to create size";
+      toast.error(msg);
     } finally {
       setSizeSubmitting(false);
     }
@@ -350,30 +355,33 @@ export default function CategoriesClient() {
       }
       if (res.status === 409) {
         const data = await res.json().catch(() => null);
-        setSizeError(data?.error || "Cannot delete size that is currently used by product variants.");
+        const msg = data?.error || "Cannot delete size that is currently used by product variants.";
+        toast.error(msg);
         return;
       }
       if (res.ok) {
+        toast.success(`Size "${name}" deleted.`);
         fetchSizes();
       } else {
         const data = await res.json().catch(() => null);
-        setSizeError(data?.error || "Failed to delete size");
+        const msg = data?.error || "Failed to delete size";
+        toast.error(msg);
       }
     } catch (err) {
-      setSizeError(err instanceof Error ? err.message : "Failed to delete size");
+      const msg = err instanceof Error ? err.message : "Failed to delete size";
+      toast.error(msg);
     }
   }
 
   async function handleCreateColor(e: React.FormEvent) {
     e.preventDefault();
-    setColorError(null);
     const trimmed = colorName.trim();
     if (!trimmed) {
-      setColorError("Name is required.");
+      toast.error("Name is required.");
       return;
     }
     if (trimmed.length > 50) {
-      setColorError("Name must be at most 50 characters.");
+      toast.error("Name must be at most 50 characters.");
       return;
     }
     const session = getAdminSession();
@@ -393,13 +401,16 @@ export default function CategoriesClient() {
       }
       if (res.ok) {
         setColorName("");
+        toast.success(`Color "${trimmed}" created.`);
         fetchColors();
       } else {
         const data = await res.json().catch(() => null);
-        setColorError(data?.errors?.name || data?.error || "Failed to create color");
+        const msg = data?.errors?.name || data?.error || "Failed to create color";
+        toast.error(msg);
       }
     } catch (err) {
-      setColorError(err instanceof Error ? err.message : "Failed to create color");
+      const msg = err instanceof Error ? err.message : "Failed to create color";
+      toast.error(msg);
     } finally {
       setColorSubmitting(false);
     }
@@ -420,17 +431,21 @@ export default function CategoriesClient() {
       }
       if (res.status === 409) {
         const data = await res.json().catch(() => null);
-        setColorError(data?.error || "Cannot delete color that is currently used by product variants.");
+        const msg = data?.error || "Cannot delete color that is currently used by product variants.";
+        toast.error(msg);
         return;
       }
       if (res.ok) {
+        toast.success(`Color "${name}" deleted.`);
         fetchColors();
       } else {
         const data = await res.json().catch(() => null);
-        setColorError(data?.error || "Failed to delete color");
+        const msg = data?.error || "Failed to delete color";
+        toast.error(msg);
       }
     } catch (err) {
-      setColorError(err instanceof Error ? err.message : "Failed to delete color");
+      const msg = err instanceof Error ? err.message : "Failed to delete color";
+      toast.error(msg);
     }
   }
 
@@ -668,11 +683,6 @@ export default function CategoriesClient() {
               {sizeSubmitting ? "Adding…" : "Add"}
             </button>
           </form>
-          {sizeError && (
-            <p className="mt-2 text-sm text-red-600" role="alert">
-              {sizeError}
-            </p>
-          )}
 
           <div className="mt-6">
             <BulkToolbar bulk={sizeBulk} />
@@ -758,11 +768,6 @@ export default function CategoriesClient() {
               {colorSubmitting ? "Adding…" : "Add"}
             </button>
           </form>
-          {colorError && (
-            <p className="mt-2 text-sm text-red-600" role="alert">
-              {colorError}
-            </p>
-          )}
 
           <div className="mt-6">
             <BulkToolbar bulk={colorBulk} />

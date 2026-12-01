@@ -5,6 +5,7 @@ import { useRef, useState } from "react";
 import { ApiError, api, fetchCsrfToken } from "@/lib/api";
 import { useCustomerSession } from "@/lib/customer-auth";
 import { customerRequest } from "@/lib/customer-request";
+import { useToast } from "@/components/toast";
 
 type ReviewItem = {
   id: number;
@@ -59,11 +60,11 @@ export default function ProductReviews({ slug, reviews: initialReviews, averageR
   const [loadingMore, setLoadingMore] = useState(false);
   const [pageError, setPageError] = useState<string | null>(null);
   const pageGuard = useRef(false);
+  const toast = useToast();
   const [showForm, setShowForm] = useState(false);
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // Reactive session: server render and the client's hydration pass both see
@@ -97,7 +98,6 @@ export default function ProductReviews({ slug, reviews: initialReviews, averageR
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
-    setSuccess(false);
     setSubmitting(true);
 
     try {
@@ -119,9 +119,9 @@ export default function ProductReviews({ slug, reviews: initialReviews, averageR
       setRating(5);
       setComment("");
       setShowForm(false);
-      setSuccess(true);
+      toast.success("Thank you! Your review was submitted and will appear once approved.");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Failed to submit review");
+      toast.error(err instanceof ApiError ? err.message : "Failed to submit review");
     } finally {
       setSubmitting(false);
     }
@@ -233,12 +233,6 @@ export default function ProductReviews({ slug, reviews: initialReviews, averageR
             {submitting ? "Submitting..." : "Submit Review"}
           </button>
         </form>
-      )}
-
-      {success && (
-        <p className="mt-4 text-sm text-green-700">
-          Thank you! Your review was submitted and will appear once approved.
-        </p>
       )}
 
       {/* Reviews List */}

@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import ProductThumbnail from "@/components/product-thumbnail";
+import { useToast } from "@/components/toast";
 import { adminRequest, clearAdminSession, getAdminSession } from "@/lib/admin";
 import type { ProductImage } from "@/lib/types";
 
@@ -11,6 +12,7 @@ type MediaImage = { public_id: string; image_url: string };
 export default function MediaLibrary({ productId, onAttached }: {
   productId: number; onAttached: (images: ProductImage[]) => void;
 }) {
+  const toast = useToast();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [images, setImages] = useState<MediaImage[]>([]);
@@ -53,8 +55,14 @@ export default function MediaLibrary({ productId, onAttached }: {
         throw new Error(result?.error || "Could not attach the images. Please try again.");
       }
       onAttached(result.data.images);
-      setSelected([]); setMessage("Images added to this product.");
-    } catch (err) { setError(err instanceof Error ? err.message : "Could not attach the images."); }
+      setSelected([]);
+      setMessage("Images added to this product.");
+      toast.success("Images added to this product.");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not attach the images.";
+      setError(msg);
+      toast.error(msg);
+    }
     finally { setBusy(false); }
   }
 

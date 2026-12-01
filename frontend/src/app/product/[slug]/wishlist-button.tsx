@@ -11,6 +11,7 @@ import {
 import { addToWishlist, fetchWishlist, removeFromWishlist } from "@/lib/wishlist";
 import { customerSessionEpoch, getLatestCustomerSession } from "@/lib/customer-session";
 import type { CustomerAuthPayload } from "@/lib/types";
+import { useToast } from "@/components/toast";
 
 /**
  * Wishlist toggle for the product page.
@@ -39,9 +40,9 @@ function WishlistButtonForSession({ session, generation, productId, productName 
   productId: number;
   productName: string;
 }) {
+  const toast = useToast();
   const [saved, setSaved] = useState(false);
   const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
 
   const token = session?.token ?? null;
   const ownerId = session?.user.id ?? null;
@@ -85,7 +86,6 @@ function WishlistButtonForSession({ session, generation, productId, productName 
     if (token === null || pending) {
       return;
     }
-    setError(null);
     setPending(true);
 
     const wasSaved = saved;
@@ -94,19 +94,20 @@ function WishlistButtonForSession({ session, generation, productId, productName 
         await removeFromWishlist(productId, token);
         if (!isCurrentOwner()) return;
         setSaved(false);
+        toast.info(`Removed ${productName} from wishlist.`);
       } else {
         await addToWishlist(productId, token);
         if (!isCurrentOwner()) return;
         setSaved(true);
+        toast.success(`Saved ${productName} to wishlist.`);
       }
     } catch (err) {
       if (!isCurrentOwner()) return;
       if (err instanceof ApiError && err.status === 401) {
         clearCustomerSession();
       } else {
-        setError(
-          err instanceof Error ? err.message : "Could not update your wishlist.",
-        );
+        const msg = err instanceof Error ? err.message : "Could not update your wishlist.";
+        toast.error(msg);
         setSaved(wasSaved);
       }
     } finally {
@@ -155,12 +156,7 @@ function WishlistButtonForSession({ session, generation, productId, productName 
             ? "Saved to wishlist"
             : "Save to wishlist"}
       </button>
-      {error !== null && (
-        <p role="alert" className="mt-2 text-sm text-red-700">
-          {error}
-        </p>
-      )}
-      {saved && error === null && !pending && (
+      {saved && !pending && (
         <p className="mt-2 text-xs text-neutral-500">
           Saved —{" "}
           <Link href="/wishlist" className="underline underline-offset-2">

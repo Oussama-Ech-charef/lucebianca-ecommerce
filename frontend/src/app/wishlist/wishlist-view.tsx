@@ -13,6 +13,7 @@ import { effectiveSalePrice } from "@/lib/pricing";
 import { customerSessionEpoch, getLatestCustomerSession } from "@/lib/customer-session";
 import { removeFromWishlist, fetchWishlist } from "@/lib/wishlist";
 import type { CustomerAuthPayload, WishlistItem } from "@/lib/types";
+import { useToast } from "@/components/toast";
 
 /**
  * /wishlist — the signed-in customer's saved products.
@@ -30,6 +31,7 @@ export default function WishlistView() {
 }
 
 function WishlistForSession({ session, generation }: { session: CustomerAuthPayload | null; generation: number }) {
+  const toast = useToast();
   const [items, setItems] = useState<WishlistItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<number | null>(null);
@@ -90,17 +92,18 @@ function WishlistForSession({ session, generation }: { session: CustomerAuthPayl
       setItems((prev) =>
         prev ? prev.filter((row) => row.product_id !== item.product_id) : prev,
       );
+      toast.success(`Removed ${item.name} from wishlist.`);
     } catch (err) {
       if (!isCurrentOwner()) return;
       if (err instanceof ApiError && err.status === 401) {
         clearCustomerSession();
         return;
       }
-      setError(
+      const msg =
         err instanceof Error
           ? err.message
-          : `Could not remove ${item.name}. Try again.`,
-      );
+          : `Could not remove ${item.name}. Try again.`;
+      toast.error(msg);
     } finally {
       if (isCurrentOwner()) setRemovingId(null);
     }

@@ -3,6 +3,7 @@
 import { useActionDialog } from "@/components/action-dialog";
 import PasswordInput from "@/components/password-input";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
+import { useToast } from "@/components/toast";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -47,12 +48,12 @@ async function readErrorMessage(
  */
 export default function AccountsTab() {
   const { confirmAction } = useActionDialog();
+  const toast = useToast();
   const router = useRouter();
   const [accounts, setAccounts] = useState<AdminAccount[]>([]);
   const [currentAdminId, setCurrentAdminId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [success, setSuccess] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -126,13 +127,11 @@ export default function AccountsTab() {
     setEditingId(account.id);
     setForm({ name: account.name, email: account.email, password: "" });
     setError(null);
-    setSuccess(null);
   }
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
-    setSuccess(null);
 
     const session = getAdminSession();
     if (session === null) {
@@ -167,17 +166,17 @@ export default function AccountsTab() {
         return;
       }
       if (!response.ok) {
-        setError(
+        toast.error(
           await readErrorMessage(response, "Failed to save the admin account."),
         );
         return;
       }
 
-      setSuccess(editingId ? "Account updated." : "Account created.");
+      toast.success(editingId ? "Account updated." : "Account created.");
       resetForm();
       setReloadKey((key) => key + 1);
     } catch (err) {
-      setError(
+      toast.error(
         err instanceof Error
           ? err.message
           : "Failed to save the admin account.",
@@ -204,7 +203,6 @@ export default function AccountsTab() {
 
     setDeletingId(account.id);
     setError(null);
-    setSuccess(null);
     try {
       const response = await adminRequest(
         `/api/admin/accounts/${account.id}`,
@@ -216,7 +214,7 @@ export default function AccountsTab() {
         return;
       }
       if (!response.ok) {
-        setError(
+        toast.error(
           await readErrorMessage(
             response,
             "Failed to delete the admin account.",
@@ -227,10 +225,10 @@ export default function AccountsTab() {
       if (editingId === account.id) {
         resetForm();
       }
-      setSuccess(`Admin account for ${account.name} deleted.`);
+      toast.success(`Admin account for ${account.name} deleted.`);
       setReloadKey((key) => key + 1);
     } catch (err) {
-      setError(
+      toast.error(
         err instanceof Error
           ? err.message
           : "Failed to delete the admin account.",
@@ -260,14 +258,6 @@ export default function AccountsTab() {
           className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
         >
           {error}
-        </p>
-      ) : null}
-      {success ? (
-        <p
-          role="status"
-          className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-700"
-        >
-          {success}
         </p>
       ) : null}
 

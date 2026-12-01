@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import StorefrontShell from "@/components/storefront-shell";
+import { ToastProvider } from "@/components/toast";
 import { OG_IMAGE, SITE_URL } from "@/lib/site";
 import { warnIfPlaceholderConfig } from "@/lib/config";
 import "./globals.css";
@@ -49,7 +50,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${inter.variable} ${playfair.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col">
-        <StorefrontShell>{children}</StorefrontShell>
+        <ToastProvider>
+          <StorefrontShell>{children}</StorefrontShell>
+        </ToastProvider>
       </body>
     </html>
   );
