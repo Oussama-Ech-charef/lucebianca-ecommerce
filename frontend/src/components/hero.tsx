@@ -3,12 +3,13 @@
 import Image from "next/image";
 import Link from "next/link";
 import { motion, useReducedMotion, useScroll, useTransform } from "framer-motion";
-import { useRef, useState } from "react";
+import { useRef, useState, useSyncExternalStore } from "react";
 
-// Optional hero background video. No approved video asset ships with the
-// repository today, so these stay empty and the existing CSS/logo media layer
-// is used unchanged. Configure both URLs on the host to enable the video.
-const HERO_VIDEO_URL = (process.env.NEXT_PUBLIC_HERO_VIDEO_URL ?? "").trim();
+const emptySubscribe = () => () => {};
+
+// Optional hero background video. Defaults to /hero.mp4 in frontend/public/
+// (with automatic fallback to the CSS/logo media layer on error or reduced motion).
+const HERO_VIDEO_URL = (process.env.NEXT_PUBLIC_HERO_VIDEO_URL ?? "/hero.mp4").trim();
 const HERO_VIDEO_POSTER = (process.env.NEXT_PUBLIC_HERO_VIDEO_POSTER ?? "").trim();
 
 /**
@@ -98,9 +99,15 @@ export default function Hero() {
 
 function HeroMedia() {
   const prefersReducedMotion = useReducedMotion();
+  const isHydrated = useSyncExternalStore(
+    emptySubscribe,
+    () => true,
+    () => false,
+  );
   const [videoFailed, setVideoFailed] = useState(false);
+  const reducedMotion = isHydrated && prefersReducedMotion === true;
   const showVideo =
-    HERO_VIDEO_URL !== "" && !videoFailed && prefersReducedMotion !== true;
+    HERO_VIDEO_URL !== "" && !videoFailed && !reducedMotion;
   const showPoster = !showVideo && HERO_VIDEO_POSTER !== "";
 
   return (
@@ -137,19 +144,23 @@ function HeroMedia() {
         />
       ) : null}
 
-      <span className="absolute left-6 top-14 hidden h-28 w-px bg-white/15 sm:block" />
-      <span className="absolute right-6 top-14 hidden h-28 w-px bg-white/15 sm:block" />
-      <span className="absolute bottom-16 left-6 hidden w-28 h-px bg-white/15 sm:block" />
-      <Image
-        src="/logo.png"
-        alt=""
-        aria-hidden="true"
-        width={768}
-        height={512}
-        sizes="(min-width: 640px) 48rem, 20rem"
-        loading="lazy"
-        className="pointer-events-none absolute -bottom-24 -right-20 h-80 w-[26rem] select-none object-cover opacity-15 motion-reduce:animate-none animate-watermark-drift sm:-bottom-48 sm:-right-24 sm:h-[48rem] sm:w-[72rem]"
-      />
+      {!showVideo && (
+        <>
+          <span className="absolute left-6 top-14 hidden h-28 w-px bg-white/15 sm:block" />
+          <span className="absolute right-6 top-14 hidden h-28 w-px bg-white/15 sm:block" />
+          <span className="absolute bottom-16 left-6 hidden w-28 h-px bg-white/15 sm:block" />
+          <Image
+            src="/logo.png"
+            alt=""
+            aria-hidden="true"
+            width={768}
+            height={512}
+            sizes="(min-width: 640px) 48rem, 20rem"
+            loading="lazy"
+            className="pointer-events-none absolute -bottom-24 -right-20 h-80 w-[26rem] select-none object-cover opacity-15 motion-reduce:animate-none animate-watermark-drift sm:-bottom-48 sm:-right-24 sm:h-[48rem] sm:w-[72rem]"
+          />
+        </>
+      )}
 
       {/* Ambient light — an oversized, barely-there white radial drifting
           across the hero (CSS keyframes in globals.css). Oversized so its
