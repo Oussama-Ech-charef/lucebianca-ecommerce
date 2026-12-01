@@ -31,6 +31,7 @@ final class AuthController extends Controller
      */
     public function login(Request $request): never
     {
+        $this->validateStringFields($request, ['email', 'password']);
         try {
             $payload = $this->auth->login(
                 (string) $request->input('email', ''),

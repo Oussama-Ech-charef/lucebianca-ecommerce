@@ -177,18 +177,22 @@ final class UserRepository extends Repository
     }
 
     /**
-     * Stores a fresh password-reset hash + expiry (overwrites any pending one).
+     * Stores a fresh password-reset hash, expiry and issue time. The issue time
+     * is the recipient-cooldown anchor; all three values move together so a
+     * crash can never leave a token without its cooldown.
      */
-    public function setPasswordReset(int $userId, string $hash, string $expiresAt): void
+    public function setPasswordReset(int $userId, string $hash, string $expiresAt, string $issuedAt): void
     {
         $stmt = $this->db->prepare(
             'UPDATE users
                 SET password_reset_hash = :hash,
-                    password_reset_expires_at = :expires_at
+                    password_reset_expires_at = :expires_at,
+                    password_reset_issued_at = :issued_at
               WHERE id = :id'
         );
         $stmt->bindValue(':hash', $hash);
         $stmt->bindValue(':expires_at', $expiresAt);
+        $stmt->bindValue(':issued_at', $issuedAt);
         $stmt->bindValue(':id', $userId, \PDO::PARAM_INT);
         $stmt->execute();
     }

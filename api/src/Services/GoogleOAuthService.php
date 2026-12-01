@@ -42,6 +42,13 @@ final class GoogleOAuthService implements GoogleIdentityVerifier
             throw new InvalidCredentialsException('Missing Google ID token.');
         }
 
+        // Google ID tokens are compact JWTs. Reject obvious garbage before
+        // any outbound request; this is not a substitute for verification.
+        if (strlen($idToken) > 16384
+            || preg_match('/\A[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\z/D', $idToken) !== 1) {
+            throw new InvalidCredentialsException('Invalid Google ID token.');
+        }
+
         $claims = $this->fetchClaims($idToken);
 
         if (($claims['aud'] ?? '') !== $this->expectedAudience()) {

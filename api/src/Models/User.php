@@ -23,7 +23,8 @@ final class User
         public ?string $emailVerificationExpiresAt = null,
         public ?string $passwordResetHash = null,
         public ?string $passwordResetExpiresAt = null,
-        public int $credentialVersion = 0
+        public int $credentialVersion = 0,
+        public ?string $passwordResetIssuedAt = null
     ) {
     }
 
@@ -45,7 +46,8 @@ final class User
             $row['email_verification_expires_at'] ?? null,
             $row['password_reset_hash'] ?? null,
             $row['password_reset_expires_at'] ?? null,
-            (int) ($row['credential_version'] ?? 0)
+            (int) ($row['credential_version'] ?? 0),
+            $row['password_reset_issued_at'] ?? null
         );
     }
 

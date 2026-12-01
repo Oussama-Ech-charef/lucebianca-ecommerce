@@ -55,7 +55,7 @@ final class WishlistRepository extends Repository
     {
         $stmt = $this->db->prepare("
             SELECT w.id, w.product_id, w.created_at,
-                   p.name, p.slug, p.base_price, p.is_active
+                   p.name, p.slug, p.base_price, p.sale_price, p.is_active
             FROM wishlist w
             INNER JOIN products p ON w.product_id = p.id
             WHERE w.user_id = :user_id

@@ -41,13 +41,15 @@ final class AuthService
     private RefreshTokenRepository $refreshTokens;
     private GoogleIdentityVerifier $google;
     private EmailService $email;
+    private NotificationService $notifications;
 
-    public function __construct(?GoogleIdentityVerifier $google = null)
+    public function __construct(?GoogleIdentityVerifier $google = null, ?NotificationService $notifications = null)
     {
         $this->users         = new UserRepository();
         $this->refreshTokens = new RefreshTokenRepository();
         $this->google        = $google ?? new GoogleOAuthService();
         $this->email         = new EmailService();
+        $this->notifications = $notifications ?? new NotificationService();
     }
 
     /**
@@ -66,11 +68,12 @@ final class AuthService
     public function register(string $name, string $email, string $password, ?string $phone): array
     {
         $errors = Validator::validate(
-            ['name' => $name, 'email' => $email, 'password' => $password],
+            ['name' => $name, 'email' => $email, 'password' => $password, 'phone' => $phone],
             [
-                'name'     => ['required'],
-                'email'    => ['required', 'email'],
-                'password' => ['required', ['min', self::MIN_PASSWORD_LENGTH]],
+                'name'     => ['required', ['max_chars', 100]],
+                'email'    => ['required', 'email', ['max_chars', 150]],
+                'password' => ['required', ['min', self::MIN_PASSWORD_LENGTH], ['max_bytes', Validator::BCRYPT_MAX_PASSWORD_BYTES]],
+                'phone'    => [['max_chars', 20]],
             ]
         );
         if ($errors !== []) {
@@ -452,9 +455,21 @@ final class AuthService
     private const RESET_TTL_SECONDS = 3600;
 
     /**
+     * Minimum time between reset-token replacements/messages for one account.
+     * The cooldown is recipient-scoped and applies before any token mutation,
+     * so repeat requests neither invalidate a usable link nor generate mail.
+     */
+    private const RESET_COOLDOWN_SECONDS = 900;
+
+    /**
      * Starts a password reset (anti-enumeration: identical response whether
-     * the email exists or not; only a real account gets a fresh single-use
-     * token that invalidates any previous one).
+     * the email exists or not).
+     *
+     * For a real account the token replacement, cooldown anchor and encrypted
+     * delivery intent commit in one transaction. Provider transport happens in
+     * the outbox worker, never in this response path. A request inside the
+     * recipient cooldown is a silent no-op; internal failures are logged (never
+     * echoed) and swallowed so known and unknown addresses keep one contract.
      *
      * @throws ValidationException When the email is missing/invalid.
      */
@@ -465,19 +480,33 @@ final class AuthService
             throw new ValidationException($errors);
         }
         $normalized = strtolower(trim($email));
-        $user = $this->users->findByEmail($normalized);
-        if ($user === null) {
-            return;
-        }
-        $raw = bin2hex(random_bytes(32));
-        $hash = hash('sha256', $raw);
-        $expiresAt = date('Y-m-d H:i:s', time() + self::RESET_TTL_SECONDS);
-        $this->users->setPasswordReset($user->id, $hash, $expiresAt);
-        $link = $this->verificationBaseUrl() . '/reset-password?token=' . rawurlencode($raw);
+
         try {
-            $this->email->sendPasswordResetEmail($user->email, $user->name, $link);
-        } catch (\Throwable $e) {
-            ErrorLogger::logEvent('warning', 'Password-reset email delivery failed');
+            $this->transactional(function () use ($normalized): void {
+                // Lock the account so concurrent requests cannot both replace
+                // the token or enqueue a second message.
+                $user = $this->users->findByEmail($normalized, true);
+                if ($user === null) {
+                    return;
+                }
+                if ($user->passwordResetIssuedAt !== null
+                    && strtotime($user->passwordResetIssuedAt) > time() - self::RESET_COOLDOWN_SECONDS) {
+                    return;
+                }
+
+                $raw = bin2hex(random_bytes(32));
+                $hash = hash('sha256', $raw);
+                $issuedAt = date('Y-m-d H:i:s');
+                $expiresAt = date('Y-m-d H:i:s', time() + self::RESET_TTL_SECONDS);
+                $this->users->setPasswordReset($user->id, $hash, $expiresAt, $issuedAt);
+                // Encrypts the raw token/recipient before persisting intent.
+                // A failure rolls the token change back with the enqueue.
+                $this->notifications->enqueuePasswordReset($user, $raw, $expiresAt);
+            });
+        } catch (\Throwable) {
+            // Anti-enumeration: the public response stays generic. Operators
+            // can correlate the failure from the warning without PII.
+            ErrorLogger::logEvent('warning', 'Password-reset request could not be persisted');
         }
     }
 
@@ -491,7 +520,7 @@ final class AuthService
     {
         $errors = Validator::validate(
             ['token' => $token, 'password' => $newPassword],
-            ['token' => ['required'], 'password' => ['required', ['min', self::MIN_PASSWORD_LENGTH]]]
+            ['token' => ['required'], 'password' => ['required', ['min', self::MIN_PASSWORD_LENGTH], ['max_bytes', Validator::BCRYPT_MAX_PASSWORD_BYTES]]]
         );
         if ($errors !== []) {
             throw new ValidationException($errors);

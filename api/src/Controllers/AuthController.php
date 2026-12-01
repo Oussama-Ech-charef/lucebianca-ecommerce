@@ -14,8 +14,9 @@ use App\Services\AuthService;
  * Session security: the long-lived refresh token is issued BOTH as a
  * JSON field (backward compat for existing localStorage clients) AND as
  * an HttpOnly/Secure/SameSite=Lax cookie (`lb_customer_refresh`). New
- * clients should prefer the cookie (JS cannot read it — XSS cannot steal
- * it) by sending `credentials: "include"` and omitting the body token;
+ * clients should prefer the cookie by sending `credentials: "include"` and
+ * omitting the body token. The cookie is HttpOnly, but the JSON response is
+ * still readable by scripts for as long as the compatibility field exists;
  * refresh/logout accept either source (body wins when both present).
  */
 final class AuthController extends Controller
@@ -37,6 +38,14 @@ final class AuthController extends Controller
     public function register(Request $request): never
     {
         $phone = $request->input('phone');
+        $typeErrors = \App\Core\Validator::validate(
+            ['name' => $request->input('name'), 'email' => $request->input('email'),
+             'password' => $request->input('password'), 'phone' => $phone],
+            ['name' => ['string'], 'email' => ['string'], 'password' => ['string'], 'phone' => ['string']]
+        );
+        if ($typeErrors !== []) {
+            $this->error('Validation failed.', 422, ['errors' => $typeErrors]);
+        }
 
         try {
             $payload = $this->auth->register(
@@ -63,6 +72,7 @@ final class AuthController extends Controller
      */
     public function login(Request $request): never
     {
+        $this->validateStringFields($request, ['email', 'password']);
         try {
             $payload = $this->auth->login(
                 (string) $request->input('email', ''),
@@ -89,6 +99,7 @@ final class AuthController extends Controller
      */
     public function refresh(Request $request): never
     {
+        $this->validateStringFields($request, ['refresh_token']);
         $bodyToken = (string) $request->input('refresh_token', '');
         $cookieToken = (string) ($_COOKIE[self::REFRESH_COOKIE] ?? '');
         $presented = $bodyToken !== '' ? $bodyToken : $cookieToken;
@@ -113,6 +124,7 @@ final class AuthController extends Controller
      */
     public function logout(Request $request): never
     {
+        $this->validateStringFields($request, ['refresh_token']);
         $bodyToken = (string) $request->input('refresh_token', '');
         $cookieToken = (string) ($_COOKIE[self::REFRESH_COOKIE] ?? '');
         $presented = $bodyToken !== '' ? $bodyToken : $cookieToken;
@@ -143,6 +155,10 @@ final class AuthController extends Controller
      */
     public function google(Request $request): never
     {
+        $idToken = $request->input('id_token', '');
+        if (!is_string($idToken)) {
+            $this->error('Validation failed.', 422, ['errors' => ['id_token' => 'ID token must be a string.']]);
+        }
         $customerId = null;
         $credentialVersion = null;
         $bearer = $request->bearerToken();
@@ -156,7 +172,7 @@ final class AuthController extends Controller
             $credentialVersion = (int) ($customer['cv'] ?? 0);
         }
         try {
-            $payload = $this->auth->loginWithGoogle((string) $request->input('id_token', ''), $customerId, $credentialVersion);
+            $payload = $this->auth->loginWithGoogle($idToken, $customerId, $credentialVersion);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         } catch (InvalidCredentialsException $e) {
@@ -183,6 +199,7 @@ final class AuthController extends Controller
      */
     public function verifyEmail(Request $request): never
     {
+        $this->validateStringFields($request, ['token'], true);
         try {
             $this->auth->verifyEmail((string) $request->query('token', ''));
         } catch (ValidationException $e) {
@@ -206,6 +223,7 @@ final class AuthController extends Controller
      */
     public function resendVerification(Request $request): never
     {
+        $this->validateStringFields($request, ['email']);
         try {
             $this->auth->resendVerification((string) $request->input('email', ''));
         } catch (ValidationException $e) {
@@ -229,6 +247,7 @@ final class AuthController extends Controller
      */
     public function forgotPassword(Request $request): never
     {
+        $this->validateStringFields($request, ['email']);
         try {
             $this->auth->requestPasswordReset((string) $request->input('email', ''));
         } catch (ValidationException $e) {
@@ -250,6 +269,7 @@ final class AuthController extends Controller
      */
     public function resetPassword(Request $request): never
     {
+        $this->validateStringFields($request, ['token', 'password']);
         try {
             $this->auth->resetPassword(
                 (string) $request->input('token', ''),
