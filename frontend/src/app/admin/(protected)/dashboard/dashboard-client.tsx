@@ -70,6 +70,14 @@ const STATUS_STYLES: Record<string, string> = {
   cancelled: "border-neutral-300 bg-neutral-100 text-neutral-600",
 };
 
+const STATUS_BAR_COLORS: Record<string, string> = {
+  pending: "bg-amber-500",
+  processing: "bg-blue-500",
+  shipped: "bg-violet-500",
+  delivered: "bg-emerald-600",
+  cancelled: "bg-neutral-400",
+};
+
 function formatDate(value: string): string {
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return value;
@@ -92,15 +100,50 @@ function toNumber(value: string | number | null | undefined): number {
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
 
-// ---------- Lightweight accessible SVG chart ----------
+// ---------- Modern accessible 30-day SVG bar + trend chart ----------
+
+function buildThirtyDaySeries(data: SalesPoint[]) {
+  const byDate = new Map<string, { sales: number; order_count: number }>();
+  for (const point of data) {
+    const key = String(point.date ?? "").slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key)) continue;
+    const prev = byDate.get(key) ?? { sales: 0, order_count: 0 };
+    const count =
+      typeof point.order_count === "number" && Number.isFinite(point.order_count)
+        ? point.order_count
+        : 0;
+    byDate.set(key, {
+      sales: prev.sales + toNumber(point.sales),
+      order_count: prev.order_count + count,
+    });
+  }
+
+  if (byDate.size === 0) return [];
+
+  const sortedKeys = Array.from(byDate.keys()).sort();
+  const anchor = new Date(`${sortedKeys[sortedKeys.length - 1]}T00:00:00Z`);
+  if (Number.isNaN(anchor.getTime())) {
+    return sortedKeys.map((date) => ({ date, ...byDate.get(date)! }));
+  }
+
+  const series: { date: string; sales: number; order_count: number }[] = [];
+  for (let offset = 29; offset >= 0; offset--) {
+    const d = new Date(anchor);
+    d.setUTCDate(anchor.getUTCDate() - offset);
+    const key = d.toISOString().slice(0, 10);
+    const entry = byDate.get(key);
+    series.push({
+      date: key,
+      sales: entry?.sales ?? 0,
+      order_count: entry?.order_count ?? 0,
+    });
+  }
+  return series;
+}
 
 function SalesChart({ data }: { data: SalesPoint[] }) {
-  // Normalize: ensure sales values never crash even when null/zero/invalid.
-  const points = data.map((p) => ({
-    date: p.date,
-    sales: toNumber(p.sales),
-    order_count: typeof p.order_count === "number" && Number.isFinite(p.order_count) ? p.order_count : 0,
-  }));
+  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const points = buildThirtyDaySeries(data);
 
   if (points.length === 0) {
     return (
@@ -125,36 +168,23 @@ function SalesChart({ data }: { data: SalesPoint[] }) {
     );
   }
 
-  // Dimensions: responsive SVG with viewBox; wrapper allows horizontal scroll on small screens.
-  const width = 800;
-  const height = 220;
-  const padLeft = 48;
+  const width = 840;
+  const height = 240;
+  const padLeft = 52;
   const padRight = 16;
-  const padTop = 20;
+  const padTop = 24;
   const padBottom = 36;
   const chartW = width - padLeft - padRight;
   const chartH = height - padTop - padBottom;
 
-  // Compute coordinates; handle single point gracefully.
-  const xFor = (i: number) =>
-    padLeft + (points.length === 1 ? chartW / 2 : (chartW * i) / (points.length - 1));
+  const slotW = chartW / points.length;
+  const barW = Math.max(8, Math.min(18, slotW * 0.62));
+  const xCenterFor = (i: number) => padLeft + slotW * i + slotW / 2;
   const yFor = (v: number) => padTop + chartH - (v / max) * chartH;
 
-  const pathD = points
-    .map((p, i) => `${i === 0 ? "M" : "L"} ${xFor(i).toFixed(2)} ${yFor(p.sales).toFixed(2)}`)
-    .join(" ");
-
-  const areaD =
-    points.length > 0
-      ? `${pathD} L ${xFor(points.length - 1).toFixed(2)} ${(padTop + chartH).toFixed(2)} L ${xFor(0).toFixed(2)} ${(padTop + chartH).toFixed(2)} Z`
-      : "";
-
-  // Y-axis ticks
   const ticks = 4;
   const tickValues = Array.from({ length: ticks + 1 }, (_, i) => (max * i) / ticks);
-
-  // Decide label density: show all if <= 12, otherwise every nth to avoid crowding.
-  const labelStep = points.length > 15 ? 3 : points.length > 10 ? 2 : 1;
+  const activePoint = hoveredIndex !== null ? points[hoveredIndex] : null;
 
   return (
     <div className="w-full">
@@ -179,14 +209,31 @@ function SalesChart({ data }: { data: SalesPoint[] }) {
         </tbody>
       </table>
 
+      <div className="mb-2 flex min-h-6 items-center justify-between text-xs">
+        <span className="text-neutral-500">
+          30-day daily realized sales ({formatChartDate(points[0].date)} – {formatChartDate(points[points.length - 1].date)})
+        </span>
+        {activePoint ? (
+          <span className="inline-flex items-center gap-2 rounded-md bg-neutral-900 px-2.5 py-1 font-medium text-white tabular-nums">
+            <span>{formatChartDate(activePoint.date)}</span>
+            <span className="text-neutral-300">·</span>
+            <span>{formatPrice(activePoint.sales)}</span>
+            <span className="text-neutral-300">({activePoint.order_count} order{activePoint.order_count === 1 ? "" : "s"})</span>
+          </span>
+        ) : (
+          <span className="text-neutral-400">Hover a bar to inspect</span>
+        )}
+      </div>
+
       <div className="overflow-x-auto">
-        <div className="min-w-[520px] sm:min-w-0">
+        <div className="min-w-[560px] sm:min-w-0">
           <svg
             role="img"
-            aria-label="Sales chart for the last 30 days. Each point shows daily realized sales."
+            aria-label="Sales chart for the last 30 days. Each bar shows daily realized sales."
             viewBox={`0 0 ${width} ${height}`}
-            className="h-[220px] w-full"
+            className="h-[240px] w-full"
             preserveAspectRatio="xMidYMid meet"
+            onMouseLeave={() => setHoveredIndex(null)}
           >
             {/* Grid lines */}
             {tickValues.map((v, i) => {
@@ -198,8 +245,8 @@ function SalesChart({ data }: { data: SalesPoint[] }) {
                     x2={width - padRight}
                     y1={y}
                     y2={y}
-                    stroke="#e5e5e5"
-                    strokeWidth={i === 0 ? 1.2 : 0.8}
+                    stroke={i === 0 ? "#d4d4d4" : "#f0f0f0"}
+                    strokeWidth={i === 0 ? 1.2 : 1}
                     strokeDasharray={i === 0 ? undefined : "3 4"}
                   />
                   <text
@@ -219,40 +266,54 @@ function SalesChart({ data }: { data: SalesPoint[] }) {
               );
             })}
 
-            {/* Area fill */}
-            <path d={areaD} fill="rgba(23,23,23,0.06)" stroke="none" />
-
-            {/* Line */}
-            <path d={pathD} fill="none" stroke="#171717" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-
-            {/* Points and value labels */}
+            {/* Bars + interactive hit areas */}
             {points.map((p, i) => {
-              const x = xFor(i);
+              const cx = xCenterFor(i);
               const y = yFor(p.sales);
-              const showLabel = i % labelStep === 0 || i === points.length - 1;
+              const barH = Math.max(p.sales > 0 ? 4 : 2, padTop + chartH - y);
+              const barY = padTop + chartH - barH;
+              const isHovered = hoveredIndex === i;
+              const showLabel = i === 0 || i % 5 === 0 || i === points.length - 1;
+
               return (
-                <g key={p.date + i}>
-                  {/* Vertical guide on hover focus? keep subtle */}
-                  <line
-                    x1={x}
-                    x2={x}
-                    y1={padTop}
-                    y2={padTop + chartH}
-                    stroke="transparent"
-                    strokeWidth={Math.max(12, chartW / points.length)}
+                <g
+                  key={p.date}
+                  onMouseEnter={() => setHoveredIndex(i)}
+                  className="cursor-pointer"
+                >
+                  <rect
+                    x={cx - slotW / 2}
+                    y={padTop}
+                    width={slotW}
+                    height={chartH}
+                    fill={isHovered ? "rgba(23,23,23,0.04)" : "transparent"}
+                    rx={4}
                   >
                     <title>{`${formatChartDate(p.date)}: ${formatPrice(p.sales)} (${p.order_count} order${p.order_count === 1 ? "" : "s"})`}</title>
-                  </line>
-                  <circle cx={x} cy={y} r={p.sales === max ? 3.5 : 2.8} fill="#171717" stroke="white" strokeWidth={1.2}>
-                    <title>{`${formatChartDate(p.date)}: ${formatPrice(p.sales)} — ${p.order_count} order${p.order_count === 1 ? "" : "s"}`}</title>
-                  </circle>
+                  </rect>
+                  <rect
+                    x={cx - barW / 2}
+                    y={barY}
+                    width={barW}
+                    height={barH}
+                    rx={4}
+                    fill={
+                      p.sales > 0
+                        ? isHovered
+                          ? "#171717"
+                          : "#262626"
+                        : isHovered
+                          ? "#d4d4d4"
+                          : "#e5e5e5"
+                    }
+                  />
                   {showLabel ? (
                     <text
-                      x={x}
-                      y={padTop + chartH + 14}
+                      x={cx}
+                      y={padTop + chartH + 16}
                       textAnchor={i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"}
                       fontSize="10"
-                      fill="#525252"
+                      fill={isHovered ? "#171717" : "#737373"}
                     >
                       {formatChartDate(p.date)}
                     </text>
@@ -262,16 +323,12 @@ function SalesChart({ data }: { data: SalesPoint[] }) {
             })}
 
             {/* Y-axis label hint */}
-            <text x={padLeft} y={padTop - 6} fontSize="10" fill="#a3a3a3" className="uppercase tracking-wide">
+            <text x={padLeft} y={padTop - 8} fontSize="10" fill="#a3a3a3" className="uppercase tracking-wide">
               MAD
             </text>
           </svg>
         </div>
       </div>
-
-      <p className="mt-2 text-xs text-neutral-500">
-        Showing daily realized sales for the last 30 days. Hover or focus points to see values. Scroll horizontally on mobile if needed.
-      </p>
     </div>
   );
 }
@@ -422,30 +479,41 @@ export default function DashboardClient() {
 
       {/* Summary cards */}
       <div className="mt-6 grid gap-4 sm:grid-cols-3">
-        <div className="rounded-lg border border-neutral-200 bg-white p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total sales</p>
-          <p className="mt-2 font-serif text-2xl tabular-nums text-neutral-900">{formatPrice(totalSales)}</p>
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total sales</p>
+            <span className="rounded-lg bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">MAD</span>
+          </div>
+          <p className="mt-2.5 font-serif text-2xl font-medium tabular-nums text-neutral-900">{formatPrice(totalSales)}</p>
           <p className="mt-1 text-xs text-neutral-500">Realized orders</p>
         </div>
-        <div className="rounded-lg border border-neutral-200 bg-white p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total orders</p>
-          <p className="mt-2 font-serif text-2xl tabular-nums text-neutral-900">{totalOrders}</p>
-          <p className="mt-1 text-xs text-neutral-500">Realized orders</p>
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total orders</p>
+            <span className="rounded-lg bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">Realized</span>
+          </div>
+          <p className="mt-2.5 font-serif text-2xl font-medium tabular-nums text-neutral-900">{totalOrders}</p>
+          <p className="mt-1 text-xs text-neutral-500">
+            {totalOrders > 0 ? `Avg ${formatPrice(totalSales / totalOrders)} / order` : "Realized orders"}
+          </p>
         </div>
-        <div className="rounded-lg border border-neutral-200 bg-white p-5">
-          <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total customers</p>
-          <p className="mt-2 font-serif text-2xl tabular-nums text-neutral-900">{totalCustomers}</p>
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total customers</p>
+            <span className="rounded-lg bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">Accounts</span>
+          </div>
+          <p className="mt-2.5 font-serif text-2xl font-medium tabular-nums text-neutral-900">{totalCustomers}</p>
           <p className="mt-1 text-xs text-neutral-500">Registered accounts</p>
         </div>
       </div>
 
       {/* Sales chart */}
-      <section className="mt-6 rounded-lg border border-neutral-200 bg-white p-4 sm:p-5" aria-labelledby="sales-chart-heading">
-        <div className="flex items-baseline justify-between gap-4">
-          <h2 id="sales-chart-heading" className="text-sm font-medium text-neutral-900">
+      <section className="mt-6 rounded-xl border border-neutral-200 bg-white p-5 shadow-xs" aria-labelledby="sales-chart-heading">
+        <div className="flex items-baseline justify-between gap-4 border-b border-neutral-100 pb-3">
+          <h2 id="sales-chart-heading" className="text-sm font-semibold text-neutral-900">
             Sales — last 30 days
           </h2>
-          <span className="hidden text-xs text-neutral-500 sm:inline">Realized orders · {salesChart.length} day{salesChart.length === 1 ? "" : "s"}</span>
+          <span className="hidden text-xs text-neutral-500 sm:inline">Realized orders · {salesChart.length} active day{salesChart.length === 1 ? "" : "s"}</span>
           <span className="text-xs text-neutral-500 sm:hidden">{salesChart.length}d</span>
         </div>
         <div className="mt-4">
@@ -456,8 +524,8 @@ export default function DashboardClient() {
       {/* Middle row: status + top products */}
       <div className="mt-6 grid gap-6 lg:grid-cols-2">
         {/* Order status breakdown */}
-        <section className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5" aria-labelledby="status-heading">
-          <h2 id="status-heading" className="text-sm font-medium text-neutral-900">
+        <section className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs" aria-labelledby="status-heading">
+          <h2 id="status-heading" className="border-b border-neutral-100 pb-3 text-sm font-semibold text-neutral-900">
             Orders by status
           </h2>
           {statusEntries.length === 0 ? (
@@ -471,13 +539,13 @@ export default function DashboardClient() {
                     const pct = totalStatusCount > 0 ? Math.round((count / totalStatusCount) * 100) : 0;
                     return (
                       <li key={status} className="flex items-center gap-3">
-                        <span className={`inline-flex min-w-24 justify-center rounded border px-2 py-1 text-xs font-medium ${STATUS_STYLES[status] ?? "border-neutral-200 bg-neutral-50 text-neutral-700"}`}>
+                        <span className={`inline-flex min-w-24 justify-center rounded-md border px-2 py-1 text-xs font-medium ${STATUS_STYLES[status] ?? "border-neutral-200 bg-neutral-50 text-neutral-700"}`}>
                           {STATUS_LABELS[status] ?? status}
                         </span>
                         <div className="flex flex-1 items-center gap-3">
-                          <div className="h-2 flex-1 overflow-hidden rounded-full bg-neutral-100">
+                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-neutral-100">
                             <div
-                              className="h-full rounded-full bg-neutral-900 transition-all"
+                              className={`h-full rounded-full transition-all ${STATUS_BAR_COLORS[status] ?? "bg-neutral-900"}`}
                               style={{ width: `${pct}%` }}
                               aria-hidden="true"
                             />
@@ -497,9 +565,9 @@ export default function DashboardClient() {
         </section>
 
         {/* Top products */}
-        <section className="rounded-lg border border-neutral-200 bg-white p-4 sm:p-5" aria-labelledby="top-products-heading">
-          <div className="flex items-baseline justify-between gap-4">
-            <h2 id="top-products-heading" className="text-sm font-medium text-neutral-900">
+        <section className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs" aria-labelledby="top-products-heading">
+          <div className="flex items-baseline justify-between gap-4 border-b border-neutral-100 pb-3">
+            <h2 id="top-products-heading" className="text-sm font-semibold text-neutral-900">
               Top-selling products
             </h2>
             <Link href="/admin/products" className="text-xs font-medium text-neutral-600 hover:text-neutral-900 hover:underline">

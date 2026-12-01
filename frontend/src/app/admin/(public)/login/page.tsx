@@ -26,10 +26,10 @@ export default function AdminLoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Already logged in? Don't show the login form — go straight to orders.
+  // Already logged in? Don't show the login form — go straight to dashboard.
   useEffect(() => {
     if (getAdminSession() !== null) {
-      router.replace("/admin/orders");
+      router.replace("/admin/dashboard");
     }
   }, [router]);
 
@@ -46,7 +46,7 @@ export default function AdminLoginPage() {
     try {
       const payload = await loginAdmin(email.trim(), password);
       saveAdminSession(payload);
-      router.replace("/admin/orders");
+      router.replace("/admin/dashboard");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Login failed. Try again.");
       setSubmitting(false);

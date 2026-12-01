@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { adminTokenExpiry, clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
+import { adminRequest, adminTokenExpiry, clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
 import { API_URL } from "@/lib/config";
 import { useModalDialog } from "@/lib/use-modal-dialog";
@@ -96,6 +96,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() => ({
     "/admin/categories": pathname === "/admin/categories" || pathname.startsWith("/admin/categories/"),
     "/admin/settings": pathname === "/admin/settings" || pathname.startsWith("/admin/settings/"),
@@ -253,7 +254,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
         <nav
           aria-label="Admin sections"
-          className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+          className={`flex-1 px-3 py-4 space-y-5 ${collapsed ? "overflow-visible" : "overflow-y-auto"}`}
         >
           {ADMIN_GROUPS.map((group) => (
             <div key={group.title}>
@@ -267,15 +268,29 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                   const active = isActive(item.href);
                   const Icon = item.icon;
                   const hasChildren = Boolean(item.children?.length);
-                  const showChildren = hasChildren && !collapsed && (Boolean(expandedGroups[item.href]) || active);
+                  const isHovered = hoveredGroup === item.href;
+                  const showChildren =
+                    hasChildren && !collapsed && (Boolean(expandedGroups[item.href]) || isHovered || active);
+                  const showFlyout = hasChildren && collapsed && isHovered;
 
                   return (
-                    <li key={item.href}>
+                    <li
+                      key={item.href}
+                      className="relative"
+                      onMouseEnter={() => {
+                        if (hasChildren) setHoveredGroup(item.href);
+                      }}
+                      onMouseLeave={() => {
+                        if (hasChildren) {
+                          setHoveredGroup((cur) => (cur === item.href ? null : cur));
+                        }
+                      }}
+                    >
                       <div className="flex items-center gap-1">
                         <Link
                           href={item.href}
                           aria-current={active ? "page" : undefined}
-                          title={collapsed ? item.label : undefined}
+                          title={collapsed && !hasChildren ? item.label : undefined}
                           onClick={() => {
                             if (hasChildren) {
                               setExpandedGroups((prev) => ({ ...prev, [item.href]: true }));
@@ -322,6 +337,22 @@ export default function AdminShell({ children }: { children: ReactNode }) {
                             defaultTab={item.defaultTab ?? ""}
                           />
                         </Suspense>
+                      )}
+
+                      {showFlyout && item.children && (
+                        <div className="absolute left-full top-0 z-50 ml-1 w-48 rounded-xl border border-neutral-200 bg-white p-2 shadow-lg">
+                          <p className="px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
+                            {item.label}
+                          </p>
+                          <Suspense fallback={null}>
+                            <NavSubLinks
+                              items={item.children}
+                              activeParent={active}
+                              defaultTab={item.defaultTab ?? ""}
+                              flyout
+                            />
+                          </Suspense>
+                        </div>
                       )}
                     </li>
                   );
@@ -392,6 +423,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2">
+              <AdminNotifications />
               <Link
                 href="/"
                 className="hidden rounded-md border border-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-900 md:inline-flex"
@@ -555,17 +587,19 @@ function NavSubLinks({
   items,
   activeParent,
   defaultTab,
+  flyout = false,
 }: {
   items: { label: string; href: string; tab: string }[];
   activeParent: boolean;
   defaultTab: string;
+  flyout?: boolean;
 }) {
   const searchParams = useSearchParams();
   const tabParam = searchParams.get("tab");
   const currentTab = items.some((item) => item.tab === tabParam) ? tabParam : defaultTab;
 
   return (
-    <ul className="mt-1 ml-5 space-y-0.5 border-l border-neutral-200 pl-3">
+    <ul className={flyout ? "mt-1 space-y-0.5" : "mt-1 ml-5 space-y-0.5 border-l border-neutral-200 pl-3"}>
       {items.map((sub) => {
         const subActive = activeParent && currentTab === sub.tab;
         return (
@@ -584,6 +618,243 @@ function NavSubLinks({
         );
       })}
     </ul>
+  );
+}
+
+type NotificationEntry = {
+  id: string;
+  title: string;
+  subtitle: string;
+  href: string;
+  kind: "order" | "message" | "review";
+};
+
+async function fetchNotificationsPayload(): Promise<{
+  counts: { orders: number; messages: number; reviews: number };
+  items: NotificationEntry[];
+} | null> {
+  const session = getAdminSession();
+  if (!session) return null;
+  const [ordersRes, messagesRes, reviewsRes] = await Promise.allSettled([
+    adminRequest("/api/admin/orders?status=pending&per_page=5", session),
+    adminRequest("/api/admin/messages?per_page=5", session),
+    adminRequest("/api/admin/reviews?status=pending&per_page=5", session),
+  ]);
+  const nextItems: NotificationEntry[] = [];
+  let ordersCount = 0;
+  let messagesCount = 0;
+  let reviewsCount = 0;
+
+  if (ordersRes.status === "fulfilled" && ordersRes.value.ok) {
+    const json = (await ordersRes.value.json().catch(() => null)) as {
+      data?: Array<{ id: number; customer_name?: string; total_amount?: string | number }>;
+      meta?: { total?: number };
+    } | null;
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    ordersCount = typeof json?.meta?.total === "number" ? json.meta.total : rows.length;
+    for (const row of rows.slice(0, 4)) {
+      nextItems.push({
+        id: `order-${row.id}`,
+        title: `Pending order #${row.id}`,
+        subtitle: row.customer_name ? `${row.customer_name}` : "Awaiting processing",
+        href: "/admin/orders",
+        kind: "order",
+      });
+    }
+  }
+
+  if (messagesRes.status === "fulfilled" && messagesRes.value.ok) {
+    const json = (await messagesRes.value.json().catch(() => null)) as {
+      data?: Array<{ id: number; name?: string; subject?: string; status?: string; is_read?: number | boolean }>;
+      meta?: { total?: number };
+    } | null;
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    const unreadRows = rows.filter(
+      (row) => row.status === "new" || row.status === "unread" || row.is_read === 0 || row.is_read === false
+    );
+    const relevant = unreadRows.length > 0 ? unreadRows : rows;
+    messagesCount = unreadRows.length > 0 ? unreadRows.length : 0;
+    for (const row of relevant.slice(0, 3)) {
+      nextItems.push({
+        id: `msg-${row.id}`,
+        title: row.subject || `Message from ${row.name || "Customer"}`,
+        subtitle: row.name ? `From ${row.name}` : "Customer message",
+        href: "/admin/messages",
+        kind: "message",
+      });
+    }
+  }
+
+  if (reviewsRes.status === "fulfilled" && reviewsRes.value.ok) {
+    const json = (await reviewsRes.value.json().catch(() => null)) as {
+      data?: Array<{ id: number; author_name?: string; rating?: number; product_name?: string }>;
+      meta?: { total?: number };
+    } | null;
+    const rows = Array.isArray(json?.data) ? json.data : [];
+    reviewsCount = typeof json?.meta?.total === "number" ? json.meta.total : rows.length;
+    for (const row of rows.slice(0, 3)) {
+      nextItems.push({
+        id: `rev-${row.id}`,
+        title: `Pending review${row.rating ? ` (${row.rating}★)` : ""}`,
+        subtitle: row.product_name || row.author_name || "Awaiting moderation",
+        href: "/admin/reviews",
+        kind: "review",
+      });
+    }
+  }
+
+  return {
+    counts: { orders: ordersCount, messages: messagesCount, reviews: reviewsCount },
+    items: nextItems,
+  };
+}
+
+function AdminNotifications() {
+  const [open, setOpen] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<NotificationEntry[]>([]);
+  const [counts, setCounts] = useState({ orders: 0, messages: 0, reviews: 0 });
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  async function refreshNotifications() {
+    setLoading(true);
+    try {
+      const payload = await fetchNotificationsPayload();
+      if (payload) {
+        setCounts(payload.counts);
+        setItems(payload.items);
+      }
+    } catch {
+      /* Keep existing notifications on transient error. */
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchNotificationsPayload()
+      .then((payload) => {
+        if (!cancelled && payload) {
+          setCounts(payload.counts);
+          setItems(payload.items);
+        }
+      })
+      .catch(() => {
+        /* Keep existing notifications on transient error. */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setOpen(false);
+    }
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const totalCount = counts.orders + counts.messages + counts.reviews;
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          if (next) refreshNotifications();
+        }}
+        aria-label="Notifications"
+        aria-expanded={open}
+        className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-900"
+      >
+        <BellIcon className="h-4 w-4" />
+        {totalCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-900 px-1 text-[10px] font-semibold text-white">
+            {totalCount > 99 ? "99+" : totalCount}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div
+          role="region"
+          aria-label="Admin notifications"
+          className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl"
+        >
+          <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
+            <div>
+              <p className="text-sm font-semibold text-neutral-900">Notifications</p>
+              <p className="text-[11px] text-neutral-500">
+                {counts.orders} pending orders · {counts.messages} unread · {counts.reviews} reviews
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={refreshNotifications}
+              disabled={loading}
+              className="text-xs font-medium text-neutral-500 hover:text-neutral-900 disabled:opacity-50"
+            >
+              {loading ? "..." : "Refresh"}
+            </button>
+          </div>
+
+          {items.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-neutral-500">
+              {loading ? "Loading notifications..." : "You are all caught up."}
+            </p>
+          ) : (
+            <ul className="max-h-72 divide-y divide-neutral-100 overflow-y-auto">
+              {items.map((item) => (
+                <li key={item.id}>
+                  <Link
+                    href={item.href}
+                    onClick={() => setOpen(false)}
+                    className="flex items-start gap-3 px-4 py-2.5 transition-colors hover:bg-neutral-50"
+                  >
+                    <span
+                      className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
+                        item.kind === "order"
+                          ? "bg-amber-500"
+                          : item.kind === "message"
+                            ? "bg-blue-500"
+                            : "bg-violet-500"
+                      }`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-neutral-900">{item.title}</p>
+                      <p className="truncate text-[11px] text-neutral-500">{item.subtitle}</p>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

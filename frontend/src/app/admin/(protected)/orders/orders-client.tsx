@@ -393,17 +393,17 @@ export default function OrdersClient() {
   };
 
   return (
-    <div>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-serif text-2xl">Orders</h1>
-          <p className="mt-0.5 text-sm text-neutral-500">
+          <h1 className="font-serif text-2xl font-medium tracking-tight text-neutral-900 sm:text-3xl">Orders</h1>
+          <p className="mt-1 text-sm text-neutral-500">
             {meta !== null
               ? `${meta.total} order${meta.total === 1 ? "" : "s"}`
               : "Manage customer orders"}
           </p>
         </div>
-        <label className="flex items-center gap-2 text-sm text-neutral-600">
+        <label className="flex items-center gap-2 text-sm text-neutral-600 sm:hidden">
           <span className="shrink-0">Status</span>
           <select
             aria-label="Filter orders by status"
@@ -411,7 +411,7 @@ export default function OrdersClient() {
             onChange={(event) =>
               changeFilter(event.target.value as OrderStatus | "")
             }
-            className="select-field rounded-md border border-neutral-300 bg-white px-2 py-1.5 text-sm outline-none transition-colors focus:border-neutral-900 focus:ring-1 focus:ring-neutral-900"
+            className="select-field rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-sm outline-none transition-colors focus:border-neutral-900 focus:ring-1 focus:ring-neutral-900"
           >
             <option value="">All statuses</option>
             {STATUS_OPTIONS.map((status) => (
@@ -421,6 +421,35 @@ export default function OrdersClient() {
             ))}
           </select>
         </label>
+      </div>
+
+      {/* Quick status filter pills */}
+      <div className="hidden flex-wrap items-center gap-2 sm:flex" role="group" aria-label="Filter orders by status">
+        <button
+          type="button"
+          onClick={() => changeFilter("")}
+          className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+            statusFilter === ""
+              ? "bg-neutral-900 text-white"
+              : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+          }`}
+        >
+          All
+        </button>
+        {STATUS_OPTIONS.map((status) => (
+          <button
+            key={status}
+            type="button"
+            onClick={() => changeFilter(status)}
+            className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors ${
+              statusFilter === status
+                ? "bg-neutral-900 text-white"
+                : "border border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+            }`}
+          >
+            {STATUS_LABELS[status]}
+          </button>
+        ))}
       </div>
 
       {updateError !== null && (
@@ -450,52 +479,52 @@ export default function OrdersClient() {
       ) : (
         <>
           {/* Desktop table (lg+) */}
-          <div className="mt-6 hidden overflow-x-auto rounded-lg border border-neutral-200 bg-white lg:block">
+          <div className="hidden overflow-x-auto rounded-xl border border-neutral-200 bg-white shadow-xs lg:block">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-neutral-200 text-xs uppercase tracking-wider text-neutral-500">
-                  <th className="px-4 py-3 font-medium">Order</th>
-                  <th className="px-4 py-3 font-medium">Customer</th>
-                  <th className="px-4 py-3 font-medium">Total</th>
-                  <th className="px-4 py-3 font-medium">Payment</th>
-                  <th className="px-4 py-3 font-medium">Date</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium">
+                <tr className="border-b border-neutral-200 bg-neutral-50/70 text-[11px] uppercase tracking-wider text-neutral-500">
+                  <th className="px-4 py-3 font-semibold">Order</th>
+                  <th className="px-4 py-3 font-semibold">Customer</th>
+                  <th className="px-4 py-3 font-semibold">Total</th>
+                  <th className="px-4 py-3 font-semibold">Payment</th>
+                  <th className="px-4 py-3 font-semibold">Date</th>
+                  <th className="px-4 py-3 font-semibold">Status</th>
+                  <th className="px-4 py-3 text-right font-semibold">
                     <span className="sr-only">Details</span>
                   </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-neutral-100">
                 {orders.map((order) => (
-                  <tr key={order.id}>
-                    <td className="px-4 py-3 align-top">
+                  <tr key={order.id} className="transition-colors hover:bg-neutral-50/70">
+                    <td className="px-4 py-3.5 align-middle">
                       <p className="font-medium text-neutral-900">#{order.id}</p>
                       <p className="text-xs text-neutral-500">
                         {order.item_count} item{order.item_count === 1 ? "" : "s"}
                       </p>
                     </td>
-                    <td className="px-4 py-3 align-top">
-                      <p className="text-neutral-900">{order.customer_name}</p>
-                      <p className="text-sm text-neutral-500">{order.phone}</p>
+                    <td className="px-4 py-3.5 align-middle">
+                      <p className="font-medium text-neutral-900">{order.customer_name}</p>
+                      <p className="text-xs text-neutral-500">{order.phone}</p>
                     </td>
-                    <td className="px-4 py-3 align-top font-medium tabular-nums">
+                    <td className="px-4 py-3.5 align-middle font-medium tabular-nums text-neutral-900">
                       {formatPrice(order.total_amount)}
                     </td>
-                    <td className="px-4 py-3 align-top">{paymentText(order)}</td>
-                    <td className="px-4 py-3 align-top text-sm text-neutral-600">
+                    <td className="px-4 py-3.5 align-middle text-sm text-neutral-700">{paymentText(order)}</td>
+                    <td className="px-4 py-3.5 align-middle text-xs text-neutral-600">
                       {formatDate(order.created_at)}
                     </td>
-                    <td className="px-4 py-3 align-top">
-                      <div className="flex flex-col gap-2">
+                    <td className="px-4 py-3.5 align-middle">
+                      <div className="flex items-center gap-2">
                         <StatusBadge status={order.status} />
                         {statusSelect(order)}
                       </div>
                     </td>
-                    <td className="px-4 py-3 align-top">
+                    <td className="px-4 py-3.5 text-right align-middle">
                       <button
                         type="button"
                         onClick={() => openOrderDetail(order)}
-                        className="text-sm font-medium text-neutral-700 underline-offset-4 hover:underline"
+                        className="rounded-md border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-900 hover:text-neutral-900"
                       >
                         View
                       </button>
