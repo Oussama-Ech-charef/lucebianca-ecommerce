@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { useActionDialog } from "@/components/action-dialog";
 import { adminRequest, adminTokenExpiry, clearAdminSession, getAdminSession, logoutAdmin } from "@/lib/admin";
 import { ApiError } from "@/lib/api";
 import { API_URL } from "@/lib/config";
@@ -91,6 +92,7 @@ const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
 const ADMIN_SECTIONS = ADMIN_GROUPS.flatMap((group) => group.items);
 
 export default function AdminShell({ children }: { children: ReactNode }) {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const pathname = usePathname();
   const [loggingOut, setLoggingOut] = useState(false);
@@ -192,6 +194,13 @@ export default function AdminShell({ children }: { children: ReactNode }) {
 
   async function handleLogout() {
     if (loggingOut) return;
+    if (
+      !(await confirmAction(
+        "Are you sure you want to log out of the Admin Panel? You will need to sign in again to continue."
+      ))
+    ) {
+      return;
+    }
     setLoggingOut(true);
     setLogoutError(null);
     try {

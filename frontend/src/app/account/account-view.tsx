@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { ApiError } from "@/lib/api";
+import { useActionDialog } from "@/components/action-dialog";
 import GoogleSignInButton from "@/components/google-signin-button";
 import {
   clearCustomerSession,
@@ -38,6 +39,7 @@ import type { CustomerOrder, CustomerUser, Paginated } from "@/lib/types";
 const VERIFY_BANNER_DISMISS_KEY = "lucebianca:verify-banner-dismissed:v1";
 
 export default function AccountView() {
+  const { confirmAction } = useActionDialog();
   const router = useRouter();
   const session = useCustomerSession();
   const [profile, setProfile] = useState<CustomerUser | null>(null);
@@ -115,6 +117,14 @@ export default function AccountView() {
   }, [token, ordersPage, router]);
 
   async function handleLogout() {
+    if (loggingOut) return;
+    if (
+      !(await confirmAction(
+        "Are you sure you want to sign out of your account? You will need to sign in again to view your orders."
+      ))
+    ) {
+      return;
+    }
     setLoggingOut(true);
     try {
       // Cookie-preferred: legacy sessions still pass their stored token.

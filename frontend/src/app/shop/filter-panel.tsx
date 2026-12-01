@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import CustomSelect from "@/components/custom-select";
 import type { Category } from "@/lib/types";
 
 export type CurrentFilters = {
@@ -60,7 +61,6 @@ export default function FilterPanel({
 
   const labelInput =
     "mt-1 block w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-neutral-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
-  const selectClass = `${labelInput} select-field`;
 
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-200 bg-white p-4">
@@ -75,21 +75,23 @@ export default function FilterPanel({
         />
       </label>
 
-      <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Category
-        <select
+      <div className="block min-w-[11rem] text-xs font-medium uppercase tracking-wide text-neutral-500">
+        <span className="mb-1 block">Category</span>
+        <CustomSelect
+          ariaLabel="Category"
           value={category}
-          onChange={(event) => setCategory(event.target.value)}
-          className={selectClass}
-        >
-          <option value="">All categories</option>
-          {categories.map((item) => (
-            <option key={item.id} value={item.slug}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </label>
+          placeholder="All categories"
+          compact
+          options={[
+            { value: "", label: "All categories" },
+            ...categories.map((item) => ({
+              value: item.slug,
+              label: item.name,
+            })),
+          ]}
+          onChange={(nextValue) => setCategory(nextValue)}
+        />
+      </div>
 
       <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
         Size
