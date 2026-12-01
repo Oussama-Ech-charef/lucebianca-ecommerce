@@ -212,7 +212,10 @@ export default function AdminShell({ children }: { children: ReactNode }) {
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
 
-  const activeSection = ADMIN_SECTIONS.find((section) => isActive(section.href))?.label ?? "Admin";
+  const activeSection =
+    pathname === "/admin/notifications" || pathname.startsWith("/admin/notifications/")
+      ? "Notifications"
+      : (ADMIN_SECTIONS.find((section) => isActive(section.href))?.label ?? "Admin");
 
   return (
     <div className="flex min-h-screen bg-neutral-50 text-neutral-900">
@@ -453,7 +456,7 @@ export default function AdminShell({ children }: { children: ReactNode }) {
             </div>
 
             <div className="flex items-center gap-2">
-              <AdminNotifications />
+              <AdminNotifications pathname={pathname} />
               <Link
                 href="/"
                 className="hidden rounded-md border border-neutral-200 px-3 py-1.5 text-sm font-medium text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-900 md:inline-flex"
@@ -673,231 +676,72 @@ function NavSubLinks({
   );
 }
 
-type NotificationEntry = {
-  id: string;
-  title: string;
-  subtitle: string;
-  href: string;
-  kind: "order" | "message" | "review";
-};
-
-async function fetchNotificationsPayload(): Promise<{
-  counts: { orders: number; messages: number; reviews: number };
-  items: NotificationEntry[];
-} | null> {
+async function fetchNotificationCount(): Promise<number | null> {
   const session = getAdminSession();
   if (!session) return null;
   const [ordersRes, messagesRes, reviewsRes] = await Promise.allSettled([
-    adminRequest("/api/admin/orders?status=pending&per_page=5", session),
-    adminRequest("/api/admin/messages?per_page=5", session),
-    adminRequest("/api/admin/reviews?status=pending&per_page=5", session),
+    adminRequest("/api/admin/orders?status=pending&per_page=1", session),
+    adminRequest("/api/admin/messages?status=unread&per_page=1", session),
+    adminRequest("/api/admin/reviews?status=pending&per_page=1", session),
   ]);
-  const nextItems: NotificationEntry[] = [];
-  let ordersCount = 0;
-  let messagesCount = 0;
-  let reviewsCount = 0;
 
-  if (ordersRes.status === "fulfilled" && ordersRes.value.ok) {
-    const json = (await ordersRes.value.json().catch(() => null)) as {
-      data?: Array<{ id: number; customer_name?: string; total_amount?: string | number }>;
-      meta?: { total?: number };
-    } | null;
-    const rows = Array.isArray(json?.data) ? json.data : [];
-    ordersCount = typeof json?.meta?.total === "number" ? json.meta.total : rows.length;
-    for (const row of rows.slice(0, 4)) {
-      nextItems.push({
-        id: `order-${row.id}`,
-        title: `Pending order #${row.id}`,
-        subtitle: row.customer_name ? `${row.customer_name}` : "Awaiting processing",
-        href: "/admin/orders",
-        kind: "order",
-      });
+  let total = 0;
+  for (const res of [ordersRes, messagesRes, reviewsRes]) {
+    if (res.status === "fulfilled" && res.value.ok) {
+      const json = (await res.value.json().catch(() => null)) as {
+        data?: unknown[];
+        meta?: { total?: number };
+      } | null;
+      const rows = Array.isArray(json?.data) ? json.data : [];
+      total += typeof json?.meta?.total === "number" ? json.meta.total : rows.length;
     }
   }
-
-  if (messagesRes.status === "fulfilled" && messagesRes.value.ok) {
-    const json = (await messagesRes.value.json().catch(() => null)) as {
-      data?: Array<{ id: number; name?: string; subject?: string; status?: string; is_read?: number | boolean }>;
-      meta?: { total?: number };
-    } | null;
-    const rows = Array.isArray(json?.data) ? json.data : [];
-    const unreadRows = rows.filter(
-      (row) => row.status === "new" || row.status === "unread" || row.is_read === 0 || row.is_read === false
-    );
-    const relevant = unreadRows.length > 0 ? unreadRows : rows;
-    messagesCount = unreadRows.length > 0 ? unreadRows.length : 0;
-    for (const row of relevant.slice(0, 3)) {
-      nextItems.push({
-        id: `msg-${row.id}`,
-        title: row.subject || `Message from ${row.name || "Customer"}`,
-        subtitle: row.name ? `From ${row.name}` : "Customer message",
-        href: "/admin/messages",
-        kind: "message",
-      });
-    }
-  }
-
-  if (reviewsRes.status === "fulfilled" && reviewsRes.value.ok) {
-    const json = (await reviewsRes.value.json().catch(() => null)) as {
-      data?: Array<{ id: number; author_name?: string; rating?: number; product_name?: string }>;
-      meta?: { total?: number };
-    } | null;
-    const rows = Array.isArray(json?.data) ? json.data : [];
-    reviewsCount = typeof json?.meta?.total === "number" ? json.meta.total : rows.length;
-    for (const row of rows.slice(0, 3)) {
-      nextItems.push({
-        id: `rev-${row.id}`,
-        title: `Pending review${row.rating ? ` (${row.rating}★)` : ""}`,
-        subtitle: row.product_name || row.author_name || "Awaiting moderation",
-        href: "/admin/reviews",
-        kind: "review",
-      });
-    }
-  }
-
-  return {
-    counts: { orders: ordersCount, messages: messagesCount, reviews: reviewsCount },
-    items: nextItems,
-  };
+  return total;
 }
 
-function AdminNotifications() {
-  const [open, setOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [items, setItems] = useState<NotificationEntry[]>([]);
-  const [counts, setCounts] = useState({ orders: 0, messages: 0, reviews: 0 });
-  const containerRef = useRef<HTMLDivElement | null>(null);
-
-  async function refreshNotifications() {
-    setLoading(true);
-    try {
-      const payload = await fetchNotificationsPayload();
-      if (payload) {
-        setCounts(payload.counts);
-        setItems(payload.items);
-      }
-    } catch {
-      /* Keep existing notifications on transient error. */
-    } finally {
-      setLoading(false);
-    }
-  }
+function AdminNotifications({ pathname }: { pathname: string }) {
+  const [totalCount, setTotalCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
-    fetchNotificationsPayload()
-      .then((payload) => {
-        if (!cancelled && payload) {
-          setCounts(payload.counts);
-          setItems(payload.items);
-        }
+    fetchNotificationCount()
+      .then((count) => {
+        if (!cancelled && count !== null) setTotalCount(count);
       })
       .catch(() => {
-        /* Keep existing notifications on transient error. */
+        /* Keep existing badge count on transient error. */
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pathname]);
 
-  useEffect(() => {
-    if (!open) return;
-    function onPointerDown(event: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
-        setOpen(false);
-      }
-    }
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setOpen(false);
-    }
-    document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [open]);
-
-  const totalCount = counts.orders + counts.messages + counts.reviews;
+  const active =
+    pathname === "/admin/notifications" || pathname.startsWith("/admin/notifications/");
 
   return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) refreshNotifications();
-        }}
-        aria-label="Notifications"
-        aria-expanded={open}
-        className="relative flex h-9 w-9 items-center justify-center rounded-lg border border-neutral-200 bg-white text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-900"
-      >
-        <BellIcon className="h-4 w-4" />
-        {totalCount > 0 && (
-          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-neutral-900 px-1 text-[10px] font-semibold text-white">
-            {totalCount > 99 ? "99+" : totalCount}
-          </span>
-        )}
-      </button>
-
-      {open && (
-        <div
-          role="region"
-          aria-label="Admin notifications"
-          className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-xl"
+    <Link
+      href="/admin/notifications"
+      aria-label="Notifications"
+      aria-current={active ? "page" : undefined}
+      title="Notifications"
+      className={`relative flex h-9 w-9 items-center justify-center rounded-lg border transition-colors ${
+        active
+          ? "border-neutral-900 bg-neutral-900 text-white"
+          : "border-neutral-200 bg-white text-neutral-600 hover:border-neutral-900 hover:text-neutral-900"
+      }`}
+    >
+      <BellIcon className="h-4 w-4" />
+      {totalCount > 0 && (
+        <span
+          className={`absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[10px] font-semibold ${
+            active ? "bg-amber-500 text-white" : "bg-neutral-900 text-white"
+          }`}
         >
-          <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
-            <div>
-              <p className="text-sm font-semibold text-neutral-900">Notifications</p>
-              <p className="text-[11px] text-neutral-500">
-                {counts.orders} pending orders · {counts.messages} unread · {counts.reviews} reviews
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={refreshNotifications}
-              disabled={loading}
-              className="text-xs font-medium text-neutral-500 hover:text-neutral-900 disabled:opacity-50"
-            >
-              {loading ? "..." : "Refresh"}
-            </button>
-          </div>
-
-          {items.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-neutral-500">
-              {loading ? "Loading notifications..." : "You are all caught up."}
-            </p>
-          ) : (
-            <ul className="max-h-72 divide-y divide-neutral-100 overflow-y-auto">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <Link
-                    href={item.href}
-                    onClick={() => setOpen(false)}
-                    className="flex items-start gap-3 px-4 py-2.5 transition-colors hover:bg-neutral-50"
-                  >
-                    <span
-                      className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                        item.kind === "order"
-                          ? "bg-amber-500"
-                          : item.kind === "message"
-                            ? "bg-blue-500"
-                            : "bg-violet-500"
-                      }`}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-medium text-neutral-900">{item.title}</p>
-                      <p className="truncate text-[11px] text-neutral-500">{item.subtitle}</p>
-                    </div>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+          {totalCount > 99 ? "99+" : totalCount}
+        </span>
       )}
-    </div>
+    </Link>
   );
 }
 
