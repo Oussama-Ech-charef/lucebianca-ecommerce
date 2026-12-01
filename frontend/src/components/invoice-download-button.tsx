@@ -1,8 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { API_URL } from "@/lib/config";
-import { getCustomerSession } from "@/lib/customer-auth";
+import { fetchInvoiceBlob } from "@/lib/invoice-download";
 
 type Props = { orderId: number; lookupToken?: string };
 
@@ -14,13 +13,7 @@ export default function InvoiceDownloadButton({ orderId, lookupToken }: Props) {
     if (loading) return;
     setLoading(true); setError(null);
     try {
-      const params = lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : "";
-      const session = getCustomerSession();
-      const response = await fetch(`${API_URL}/api/orders/${orderId}/invoice.pdf${params}`, {
-        credentials: "include", headers: session?.token ? { Authorization: `Bearer ${session.token}` } : {},
-      });
-      if (!response.ok) throw new Error(response.status === 404 ? "Invoice not found." : "Could not prepare your invoice.");
-      const url = URL.createObjectURL(await response.blob());
+      const url = URL.createObjectURL(await fetchInvoiceBlob(orderId, lookupToken));
       const anchor = document.createElement("a");
       anchor.href = url; anchor.download = `luce-bianca-order-${orderId}.pdf`;
       document.body.appendChild(anchor); anchor.click(); anchor.remove(); URL.revokeObjectURL(url);

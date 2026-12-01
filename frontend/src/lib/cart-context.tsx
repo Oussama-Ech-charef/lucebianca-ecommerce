@@ -57,17 +57,18 @@ type CartContextValue = {
   totalItems: number;
   totalPrice: number;
   hydrated: boolean;
-  addItem: (item: CartInput, quantity?: number) => void;
-  removeItem: (variantId: number) => void;
+  addItem: (item: CartInput, quantity?: number) => Promise<void>;
+  removeItem: (variantId: number) => Promise<void>;
   /** Clamped to 1..stock_quantity. */
-  updateQuantity: (variantId: number, quantity: number) => void;
-  clear: () => void;
+  updateQuantity: (variantId: number, quantity: number) => Promise<void>;
+  clear: () => Promise<void>;
   captureSnapshot: () => CartSnapshot;
-  reconcileCart: (lines: CartValidationLine[]) => void;
+  reconcileCart: (lines: CartValidationLine[]) => Promise<void>;
   completePurchase: (orderId: number, snapshot: CartSnapshot) => Promise<void>;
 };
 
 const STORAGE_KEY = "lucebianca:cart:v1";
+const MUTATION_LOCK = "lucebianca:cart:mutation";
 
 const CartContext = createContext<CartContextValue | null>(null);
 
@@ -121,6 +122,20 @@ const EMPTY_ITEMS: CartItem[] = [];
 // localStorage on the first client snapshot; survives client-side navigation.
 let cachedItems: CartItem[] | null = null;
 let completedOrderIds = new Set<number>();
+let localMutation = Promise.resolve();
+
+/** Serialize every cart read/modify/write, across tabs when Web Locks exist. */
+function withCartMutation<T>(operation: () => T | Promise<T>): Promise<Awaited<T>> {
+  const run = () => Promise.resolve(operation());
+  if (typeof navigator !== "undefined" && navigator.locks) {
+    return navigator.locks.request(MUTATION_LOCK, run) as Promise<Awaited<T>>;
+  }
+  // Web Locks are unavailable in some older browsers. Queue same-tab writes;
+  // cross-tab atomicity is only guaranteed where the platform lock exists.
+  const queued = localMutation.then(run, run);
+  localMutation = queued.then(() => undefined, () => undefined);
+  return queued as Promise<Awaited<T>>;
+}
 
 function latestSnapshot(): CartItem[] {
   const stored = readStorage();
@@ -145,10 +160,29 @@ function getServerSnapshot(): CartItem[] {
 
 const listeners = new Set<() => void>();
 
+function onCartStorage(event: StorageEvent): void {
+  if (event.key !== STORAGE_KEY && event.key !== null) return;
+  try {
+    if (event.storageArea !== null && event.storageArea !== window.localStorage) return;
+  } catch {
+    return;
+  }
+  const previous = JSON.stringify(cachedItems);
+  latestSnapshot();
+  if (JSON.stringify(cachedItems) === previous) return;
+  for (const listener of listeners) listener();
+}
+
 function subscribe(listener: () => void): () => void {
+  if (listeners.size === 0) {
+    window.addEventListener("storage", onCartStorage);
+    // A tab can be inactive between subscriptions; refresh before observing it.
+    latestSnapshot();
+  }
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+    if (listeners.size === 0) window.removeEventListener("storage", onCartStorage);
   };
 }
 
@@ -172,7 +206,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
   const items = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
   const hydrated = useSyncExternalStore(subscribe, () => true, () => false);
 
-  const addItem = useCallback((item: CartInput, quantity = 1) => {
+  const addItem = useCallback((item: CartInput, quantity = 1) => withCartMutation(() => {
     const current = latestSnapshot();
     const existing = current.find((entry) => entry.variant_id === item.variant_id);
     if (existing) {
@@ -201,13 +235,13 @@ export function CartProvider({ children }: { children: ReactNode }) {
         },
       ]);
     }
-  }, []);
+  }), []);
 
-  const removeItem = useCallback((variantId: number) => {
+  const removeItem = useCallback((variantId: number) => withCartMutation(() => {
     commit(latestSnapshot().filter((entry) => entry.variant_id !== variantId));
-  }, []);
+  }), []);
 
-  const updateQuantity = useCallback((variantId: number, quantity: number) => {
+  const updateQuantity = useCallback((variantId: number, quantity: number) => withCartMutation(() => {
     commit(
       latestSnapshot().map((entry) =>
         entry.variant_id === variantId
@@ -218,12 +252,12 @@ export function CartProvider({ children }: { children: ReactNode }) {
           : entry,
       ),
     );
-  }, []);
+  }), []);
 
-  const clear = useCallback(() => {
+  const clear = useCallback(() => withCartMutation(() => {
     latestSnapshot();
     commit([]);
-  }, []);
+  }), []);
 
   const captureSnapshot = useCallback((): CartSnapshot => {
     const previous = getSnapshot();
@@ -234,7 +268,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
     return latest.map((item) => ({ ...item }));
   }, []);
 
-  const reconcileCart = useCallback((lines: CartValidationLine[]) => {
+  const reconcileCart = useCallback((lines: CartValidationLine[]) => withCartMutation(() => {
     const current = latestSnapshot();
     let changed = false;
     const next = current.map((item) => {
@@ -248,7 +282,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       return { ...item, unit_price: price, stock_quantity: stock };
     });
     if (changed) commit(next);
-  }, []);
+  }), []);
 
   const completePurchase = useCallback(async (orderId: number, snapshot: CartSnapshot) => {
     const consume = () => {
@@ -264,11 +298,7 @@ export function CartProvider({ children }: { children: ReactNode }) {
       completedOrderIds.add(orderId);
       commit(next);
     };
-    if (typeof navigator !== "undefined" && navigator.locks) {
-      await navigator.locks.request("lucebianca:cart:purchase", consume);
-    } else {
-      consume();
-    }
+    await withCartMutation(consume);
   }, []);
 
   const value = useMemo<CartContextValue>(() => {

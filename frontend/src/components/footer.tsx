@@ -2,7 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import NewsletterForm from "@/components/newsletter-form";
-import { SOCIAL_LINKS } from "@/lib/config";
+import { isProductionSite, SOCIAL_LINKS } from "@/lib/config";
 
 // Footer link groups. Help & Info pages are phase 14 (static/semi-static
 // info + legal pages); the storefront is deliberately limited to real routes.
@@ -45,6 +45,11 @@ function XIcon() {
 }
 
 export default function Footer() {
+  const socialLinks = [
+    { label: "Instagram", href: SOCIAL_LINKS.instagram, Icon: InstagramIcon },
+    { label: "Facebook", href: SOCIAL_LINKS.facebook, Icon: FacebookIcon },
+    { label: "X (formerly Twitter)", href: SOCIAL_LINKS.x, Icon: XIcon },
+  ].filter(({ href }) => isProductionSite(href));
   return (
     <footer className="border-t border-neutral-200 bg-white">
       <div className="mx-auto w-full max-w-6xl px-4 py-12 sm:px-6 lg:px-8">
@@ -113,35 +118,16 @@ export default function Footer() {
           </div>
         </div>
 
-        <div className="mt-10 flex justify-center gap-3 border-t border-neutral-100 pt-6">
-          <a
-            href={SOCIAL_LINKS.instagram}
-            aria-label="Instagram"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 text-neutral-500 transition-colors hover:border-neutral-900 hover:text-neutral-900"
-          >
-            <InstagramIcon />
-          </a>
-          <a
-            href={SOCIAL_LINKS.facebook}
-            aria-label="Facebook"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 text-neutral-500 transition-colors hover:border-neutral-900 hover:text-neutral-900"
-          >
-            <FacebookIcon />
-          </a>
-          <a
-            href={SOCIAL_LINKS.x}
-            aria-label="X (formerly Twitter)"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 text-neutral-500 transition-colors hover:border-neutral-900 hover:text-neutral-900"
-          >
-            <XIcon />
-          </a>
-        </div>
+        {socialLinks.length > 0 && (
+          <div className="mt-10 flex justify-center gap-3 border-t border-neutral-100 pt-6">
+            {socialLinks.map(({ label, href, Icon }) => (
+              <a key={label} href={href} aria-label={label} target="_blank" rel="noopener noreferrer"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-neutral-200 text-neutral-500 transition-colors hover:border-neutral-900 hover:text-neutral-900">
+                <Icon />
+              </a>
+            ))}
+          </div>
+        )}
 
         <p className="mt-6 text-center text-xs text-neutral-400">
           © {new Date().getFullYear()} Luce Bianca. All rights reserved.

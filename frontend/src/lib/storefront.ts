@@ -38,6 +38,7 @@ export function buildProductQuery(filters: ProductFilters): string {
   };
 
   set("page", filters.page);
+  set("per_page", filters.per_page);
   set("search", filters.search?.trim());
   set("category", filters.category);
   set("size", filters.size);
@@ -127,12 +128,13 @@ async function customerAwareApi<T>(path: string, options: RequestOptions = {}): 
 export async function validateCart(
   items: { variant_id: number; quantity: number; unit_price?: number }[],
   couponCode?: string,
+  city?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
   return api<CartValidationResponse>("/api/cart", {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken },
-    body: { items, ...(couponCode ? { coupon_code: couponCode } : {}) },
+    body: { items, ...(couponCode ? { coupon_code: couponCode } : {}), ...(city ? { city } : {}) },
   });
 }
 
@@ -146,12 +148,13 @@ export async function validateCart(
 export async function previewCoupon(
   code: string,
   items: { variant_id: number; quantity: number }[],
+  city?: string,
 ) {
   const csrfToken = await fetchCsrfToken();
   return api<{ data: CouponPreview }>("/api/coupons/validate", {
     method: "POST",
     headers: { "X-CSRF-Token": csrfToken },
-    body: { code, items },
+    body: { code, items, ...(city ? { city } : {}) },
   });
 }
 
@@ -294,11 +297,12 @@ export function fetchPaymentStatus(
   orderId: number | string,
   lookupToken?: string,
   authToken?: string,
+  signal?: AbortSignal,
 ) {
   const qs = lookupToken ? `?token=${encodeURIComponent(lookupToken)}` : "";
   return customerAwareApi<{ data: PaymentStatusResponse }>(
     `/api/payments/status/${encodeURIComponent(String(orderId))}${qs}`,
-    { ...(authToken ? { token: authToken } : {}), cache: "no-store" },
+    { ...(authToken ? { token: authToken } : {}), cache: "no-store", signal },
   );
 }
 
@@ -332,6 +336,8 @@ export async function submitContactMessage(
  * payment toggles, store info). No auth, never includes secrets.
  */
 export type PublicSettings = {
+  shipping_cities?: string;
+  size_guide?: string;
   store_name?: string;
   store_email?: string;
   store_phone?: string;
@@ -350,7 +356,7 @@ export function fetchPublicSettings() {
 
 /**
  * POST /api/newsletter/subscribe — joins the newsletter list. CSRF-guarded
- * (and rate-limited with /contact), so a fresh token is fetched per call and
+ * (with its own rate-limit bucket), so a fresh token is fetched per call and
  * sent as X-CSRF-Token. Resolves with subscribed=false ("Already
  * subscribed.") for repeat signups instead of failing; throws ApiError on
  * 422 (invalid email) or 429 (rate limit).

@@ -7,8 +7,10 @@ import { useEffect, useRef, useState } from "react";
 
 import { useCart } from "@/lib/cart-context";
 import { useCustomerSession } from "@/lib/customer-auth";
+import { useModalDialog } from "@/lib/use-modal-dialog";
 import { fetchProducts, formatPrice } from "@/lib/storefront";
 import type { ShopProduct } from "@/lib/types";
+import ProductThumbnail from "@/components/product-thumbnail";
 
 // Storefront routes. /wishlist requires a customer session — signed-out
 // visitors get a sign-in prompt on that page rather than a hidden link.
@@ -41,13 +43,30 @@ export default function Header() {
   const { items, totalItems, totalPrice, updateQuantity, removeItem } =
     useCart();
   const customerSession = useCustomerSession();
-  // Focus return: remember the trigger so Escape/backdrop close restores it.
+  // Focus return for the non-modal search panel.
   const lastTriggerRef = useRef<HTMLElement | null>(null);
-  const mobilePanelRef = useRef<HTMLElement | null>(null);
-  const cartPanelRef = useRef<HTMLDivElement | null>(null);
 
   const onCurrentRoute = overlays.path === pathname;
   const isOpen = (key: OverlayKey) => onCurrentRoute && overlays.open[key];
+
+  const mobileContainerRef = useRef<HTMLDivElement | null>(null);
+  const mobileDialogRef = useRef<HTMLElement | null>(null);
+  const cartContainerRef = useRef<HTMLDivElement | null>(null);
+  const cartDialogRef = useRef<HTMLDivElement | null>(null);
+
+  useModalDialog<HTMLElement>({
+    open: isOpen("mobile"),
+    onClose: () => setOpen("mobile", false),
+    containerRef: mobileContainerRef,
+    dialogRef: mobileDialogRef,
+  });
+  useModalDialog<HTMLDivElement>({
+    open: isOpen("cart"),
+    onClose: () => setOpen("cart", false),
+    containerRef: cartContainerRef,
+    dialogRef: cartDialogRef,
+  });
+  const searchOpen = isOpen("search");
 
   function setOpen(key: OverlayKey, value: boolean) {
     if (typeof document !== "undefined" && value) {
@@ -159,53 +178,40 @@ export default function Header() {
     router.push(`/shop?search=${encodeURIComponent(term)}`);
   }
 
-  // Escape closes whichever overlay is open (menu / search / cart drawer)
-  // and returns focus to the trigger. Background scroll locks while a
-  // modal drawer is open; focus moves into the panel on open.
+  // Escape closes the non-modal search panel; the modal drawers own their
+  // Escape handling inside useModalDialog.
   useEffect(() => {
+    if (!searchOpen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") {
-        return;
-      }
+      if (event.key !== "Escape") return;
       setOverlays((prev) => ({
         path: prev.path,
-        open: { mobile: false, search: false, cart: false },
+        open: { ...prev.open, search: false },
       }));
-      if (lastTriggerRef.current) {
-        const el = lastTriggerRef.current;
-        setTimeout(() => el.focus(), 0);
+      const trigger = lastTriggerRef.current;
+      if (trigger) {
+        window.setTimeout(() => trigger.focus(), 0);
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+  }, [searchOpen]);
 
-  const anyDrawerOpen = isOpen("mobile") || isOpen("cart");
+  // The mobile drawer is hidden at md+; close it on that breakpoint so the
+  // hidden panel cannot keep the body scroll-locked.
   useEffect(() => {
-    if (anyDrawerOpen) {
-      document.body.style.overflow = "hidden";
-      const panel = isOpen("mobile") ? mobilePanelRef.current : cartPanelRef.current;
-      const focusTarget =
-        panel?.querySelector<HTMLElement>(
-          "button:not([disabled]), a[href], input:not([disabled])",
-        ) ?? null;
-      if (focusTarget) {
-        const t = setTimeout(() => focusTarget.focus(), 30);
-        return () => {
-          clearTimeout(t);
-          document.body.style.overflow = "";
-        };
-      }
-      return () => {
-        document.body.style.overflow = "";
-      };
+    const media = window.matchMedia("(min-width: 768px)");
+    function onBreakpointChange() {
+      if (!media.matches) return;
+      setOverlays((prev) =>
+        prev.open.mobile
+          ? { ...prev, open: { ...prev.open, mobile: false } }
+          : prev,
+      );
     }
-    document.body.style.overflow = "";
-    return () => {
-      document.body.style.overflow = "";
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [overlays.path, overlays.open.mobile, overlays.open.cart]);
+    media.addEventListener("change", onBreakpointChange);
+    return () => media.removeEventListener("change", onBreakpointChange);
+  }, []);
 
   const isNavLinkActive = (href: string) =>
     pathname === href || pathname.startsWith(`${href}/`);
@@ -379,12 +385,14 @@ export default function Header() {
                               className="flex items-center gap-3 py-3 transition-colors hover:bg-neutral-50"
                             >
                               {image ? (
-                                <Image
+                                <ProductThumbnail
                                   src={image}
                                   alt=""
+                                  fallbackText={product.name.charAt(0)}
                                   width={48}
                                   height={48}
-                                  className="h-12 w-12 rounded-md border border-neutral-200 object-cover"
+                                  imageClassName="h-12 w-12 rounded-md border border-neutral-200 object-cover"
+                                  fallbackClassName="flex h-12 w-12 items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-lg text-neutral-300"
                                 />
                               ) : (
                                 <span className="flex h-12 w-12 items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-lg text-neutral-300">
@@ -420,18 +428,24 @@ export default function Header() {
       </header>
 
       {isOpen("mobile") ? (
-        <div className="fixed inset-0 z-[60] md:hidden">
+        <div
+          ref={mobileContainerRef}
+          className="fixed inset-0 z-[60] md:hidden"
+        >
           <button
             type="button"
             aria-label="Close menu"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={() => setOpen("mobile", false)}
             className="absolute inset-0 bg-black/40"
           />
           <nav
-            ref={mobilePanelRef}
+            ref={mobileDialogRef}
             aria-label="Mobile"
             role="dialog"
             aria-modal="true"
+            tabIndex={-1}
             className="absolute bottom-0 right-0 top-0 flex w-72 max-w-[80%] flex-col bg-white p-6 shadow-xl"
           >
             <div className="flex items-center justify-between">
@@ -485,18 +499,21 @@ export default function Header() {
       ) : null}
 
       {isOpen("cart") ? (
-        <div className="fixed inset-0 z-[55]">
+        <div ref={cartContainerRef} className="fixed inset-0 z-[55]">
           <button
             type="button"
             aria-label="Close cart"
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={() => setOpen("cart", false)}
             className="absolute inset-0 bg-black/40"
           />
           <div
-            ref={cartPanelRef}
+            ref={cartDialogRef}
             role="dialog"
             aria-modal="true"
             aria-label="Shopping cart"
+            tabIndex={-1}
             className="absolute right-0 top-0 flex max-h-[85vh] w-full max-w-sm flex-col border-l border-neutral-200 bg-white shadow-xl"
           >
             <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-5">
@@ -539,12 +556,14 @@ export default function Header() {
                           className="shrink-0"
                         >
                           {item.image_url ? (
-                            <Image
+                            <ProductThumbnail
                               src={item.image_url}
                               alt={item.product_name}
+                              fallbackText={item.product_name.charAt(0)}
                               width={72}
                               height={72}
-                              className="h-[72px] w-[72px] rounded-md border border-neutral-200 object-cover"
+                              imageClassName="h-[72px] w-[72px] rounded-md border border-neutral-200 object-cover"
+                              fallbackClassName="flex h-[72px] w-[72px] items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300"
                             />
                           ) : (
                             <div className="flex h-[72px] w-[72px] items-center justify-center rounded-md border border-neutral-200 bg-neutral-100 font-serif text-xl text-neutral-300">

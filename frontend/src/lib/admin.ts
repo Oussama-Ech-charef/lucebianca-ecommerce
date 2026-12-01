@@ -3,14 +3,13 @@
  *
  * The admin panel is a deliberately separate session from the customer
  * storefront (spec section 4: admins are a fully separate table): tokens are
- * stored under their own localStorage key and mirrored into a dedicated cookie
- * (`lb_admin_session`) so `src/proxy.ts` can gate /admin/* server-side without
+ * stored under their own localStorage key. A non-secret marker cookie
+ * (`lb_admin_session`) lets `src/proxy.ts` gate /admin/* without
  * a flash of protected content. Neither key is reused by the customer cart
  * (`lucebianca:cart:v1`) or any future customer auth storage.
  *
- * The refresh_token is persisted for parity with the customer flow, but the
- * `/api/admin/auth/refresh` endpoint is a later phase — access calls use the
- * short-lived JWT, and a 401 on the orders API clears the session.
+ * Admin access expires without automatic renewal: the administrator signs in
+ * again. Server-side session records still support logout and revocation.
  */
 
 import { api, fetchCsrfToken } from "@/lib/api";
@@ -51,15 +50,20 @@ function readSession(): AdminAuthPayload | null {
     ) {
       return null;
     }
+    // Replace a gate cookie written by older versions, which contained a JWT.
+    // The proxy only checks presence and never uses its value for authorization.
+    const cookie = document.cookie.split(";").map((part) => part.trim())
+      .find((part) => part.startsWith(`${SESSION_COOKIE}=`));
+    if (cookie && cookie !== `${SESSION_COOKIE}=1`) setSessionCookie();
     return parsed as AdminAuthPayload;
   } catch {
     return null;
   }
 }
 
-function setSessionCookie(token: string): void {
+function setSessionCookie(): void {
   const secure = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
-  document.cookie = `${SESSION_COOKIE}=${encodeURIComponent(token)}; path=/; SameSite=Lax${secure}`;
+  document.cookie = `${SESSION_COOKIE}=1; path=/; SameSite=Lax${secure}`;
 }
 
 function clearSessionCookie(): void {
@@ -92,12 +96,25 @@ export function saveAdminSession(payload: AdminAuthPayload): void {
     SESSION_KEY,
     JSON.stringify({ token: payload.token, admin: payload.admin }),
   );
-  setSessionCookie(payload.token);
+  setSessionCookie();
 }
 
 /** Current admin session from localStorage, or null when absent/corrupt. */
 export function getAdminSession(): AdminAuthPayload | null {
   return readSession();
+}
+
+/** Decode the expiry only for client navigation; the server verifies the JWT. */
+export function adminTokenExpiry(token: string): number | null {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
+    return typeof payload.exp === "number" && Number.isFinite(payload.exp) && payload.exp > 0
+      ? payload.exp * 1000 : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Clears the admin session (localStorage + gate cookie) — logout. */
@@ -174,7 +191,7 @@ export async function updateAdminOrder(
 export async function adminRequest(
   path: string,
   session: AdminAuthPayload,
-  init: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown } = {},
+  init: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal; beforeSend?: () => boolean } = {},
 ): Promise<Response> {
   const method = init.method ?? "GET";
   const headers: Record<string, string> = {
@@ -184,13 +201,18 @@ export async function adminRequest(
     headers["Content-Type"] = "application/json";
   }
   if (method !== "GET") {
-    headers["X-CSRF-Token"] = await fetchCsrfToken();
+    headers["X-CSRF-Token"] = await fetchCsrfToken(init.signal);
+  }
+
+  if (init.signal?.aborted || (init.beforeSend && !init.beforeSend())) {
+    throw new Error("The request was cancelled before it was sent.");
   }
 
   return fetch(`${API_BASE}${path}`, {
     method,
     credentials: "include",
     headers,
+    signal: init.signal,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
 }

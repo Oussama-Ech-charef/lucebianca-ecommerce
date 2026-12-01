@@ -61,6 +61,7 @@ export type ProductDetail = Product & {
     created_at: string;
     user_name: string | null;
   }>;
+  reviews_meta?: { total: number; next_cursor: string | null };
   average_rating: number | null;
 };
 
@@ -198,6 +199,7 @@ export type WishlistItem = {
   name: string;
   slug: string;
   base_price: string;
+  sale_price?: string | null;
   is_active: number;
 };
 

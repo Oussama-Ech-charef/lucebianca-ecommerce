@@ -15,8 +15,10 @@ import type {
  *
  * Session security: the long-lived refresh token is now ALSO issued as an
  * HttpOnly/Secure/SameSite=Lax cookie (`lb_customer_refresh`, see
- * api/src/Controllers/AuthController.php) — JS cannot read it, so XSS cannot
- * steal it. New sessions persist ONLY the short-lived access JWT + profile
+ * api/src/Controllers/AuthController.php). The cookie is not readable by JS,
+ * but the API also returns the refresh token in JSON for older clients, so
+ * it is exposed to scripts handling those responses. New sessions persist
+ * ONLY the short-lived access JWT + profile
  * in localStorage; refresh/logout prefer the cookie (body token is a
  * backward-compat fallback for sessions created before the cookie flow).
  * Access calls use the short-lived JWT; account data is fetched fresh.

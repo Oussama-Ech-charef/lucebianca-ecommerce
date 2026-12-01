@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import { Inter, Playfair_Display } from "next/font/google";
 import StorefrontShell from "@/components/storefront-shell";
 import { OG_IMAGE, SITE_URL } from "@/lib/site";
+import { warnIfPlaceholderConfig } from "@/lib/config";
 import "./globals.css";
+
+warnIfPlaceholderConfig();
 
 // Typography plan (spec 3.6.1.1):
 //   serif (Playfair Display) -> headings / hero, matching the ornate logo

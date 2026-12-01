@@ -4,8 +4,9 @@
  *
  * DO NOT invent real business values here. Every entry that is a placeholder
  * is marked `TODO (launch)` and must be replaced by the owner before the
- * production build. Missing production values fail safely (validation helpers
- * below) without changing the existing visual design.
+ * production build. Required production URLs stop the build/startup boundary;
+ * optional business content remains a launch warning until the owner supplies
+ * its real values.
  *
  * Sources:
  * - `NEXT_PUBLIC_SITE_URL` → site.ts / sitemap / robots / OG
@@ -27,9 +28,10 @@ export const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:30
 
 /**
  * TODO (launch): set `NEXT_PUBLIC_API_URL` to the VPS PHP API origin
- * (e.g. https://api.lucebianca.co). Local dev fallback is `http://127.0.0.1:8090`.
+ * Local dev fallback is `http://localhost:8090`, matching the storefront host
+ * so SameSite refresh cookies are sent on browser requests.
  */
-export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8090";
+export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8090";
 
 /**
  * Returns true when running against the real production domain (used to
@@ -38,26 +40,38 @@ export const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8090
 export function isProductionSite(url: string = SITE_URL): boolean {
   try {
     const u = new URL(url);
-    return u.protocol === "https:" && u.hostname !== "localhost" && u.hostname !== "127.0.0.1";
+    const host = u.hostname.toLowerCase();
+    return u.protocol === "https:"
+      && u.username === "" && u.password === ""
+      && host !== "localhost" && !host.endsWith(".localhost")
+      && !host.startsWith("127.") && host !== "0.0.0.0" && host !== "[::1]";
   } catch {
     return false;
   }
 }
 
 /**
- * Safe check — warns in production if placeholders are still active.
- * Call from layout or provider once; it logs (never throws) in production
- * so the storefront still renders but the launch checklist is visible.
+ * Production gate for required public URLs, plus warnings for optional launch
+ * content. Call from the root layout so invalid canonical/API URLs fail before
+ * a production build or server can serve them.
  */
+let productionConfigWarned = false;
+
 export function warnIfPlaceholderConfig(): void {
   if (typeof window !== "undefined" || process.env.NODE_ENV !== "production") return;
-  const issues: string[] = [];
-  if (!isProductionSite(SITE_URL)) issues.push("NEXT_PUBLIC_SITE_URL still localhost — set to https://lucebianca.co");
-  if (API_URL.includes("127.0.0.1") || API_URL.includes("localhost")) issues.push("NEXT_PUBLIC_API_URL still localhost — set to https://api.lucebianca.co");
+  if (productionConfigWarned) return;
+  const requiredIssues: string[] = [];
+  if (!isProductionSite(SITE_URL)) requiredIssues.push("NEXT_PUBLIC_SITE_URL must be a valid non-local HTTPS URL.");
+  if (!isProductionSite(API_URL)) requiredIssues.push("NEXT_PUBLIC_API_URL must be a valid non-local HTTPS URL.");
+  if (requiredIssues.length) {
+    throw new Error("[Luce Bianca] Production configuration is invalid:\n" + requiredIssues.map((m) => " - " + m).join("\n"));
+  }
+  productionConfigWarned = true;
+  const optionalIssues: string[] = [];
   if (SOCIAL_LINKS.instagram === "#" || SOCIAL_LINKS.facebook === "#" || SOCIAL_LINKS.x === "#")
-    issues.push("SOCIAL_LINKS still # — replace with real Luce Bianca URLs");
-  if (issues.length) {
-    console.warn("[Luce Bianca] Launch config placeholders active:\n" + issues.map((m) => " - " + m).join("\n"));
+    optionalIssues.push("SOCIAL_LINKS still # — replace with real Luce Bianca URLs");
+  if (optionalIssues.length) {
+    console.warn("[Luce Bianca] Optional launch config placeholders active:\n" + optionalIssues.map((m) => " - " + m).join("\n"));
   }
 }
 
@@ -86,14 +100,12 @@ export const SOCIAL_LINKS = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// Shipping — placeholder values shown on /shipping (before settings wiring)
+// Legacy shipping placeholders (not used by the public shipping page)
 // ---------------------------------------------------------------------------
 /**
- * TODO (launch): replace with live `settings.shipping_cost` /
- * `free_shipping_threshold` and `supported regions` from `GET /api/settings/public`.
- * `frontend/src/app/shipping/page.tsx` currently shows this static list with a
- * “REASONABLE PLACEHOLDERS” banner. See `docs/decisions/2026-09-22-admin-settings.md`
- * — shipping is charged in `OrderService` based on configured settings/fallbacks.
+ * Kept as historical placeholders only. The shipping page reads the current
+ * public settings and does not present these values as live policy. Supported
+ * regions and delivery times still require owner confirmation.
  */
 export const SHIPPING_FALLBACK = [
   { region: "Casablanca", cost: "25 MAD", time: "1–2 business days" },
@@ -160,7 +172,7 @@ export const OG_IMAGE_FALLBACK = {
  * `frontend/src/lib/admin.ts`. `HttpOnly` cannot be set from JavaScript
  * (requires `Set-Cookie` header from the PHP API). `Secure` is added only
  * when `location.protocol === "https:"` to keep localhost `http` working.
- * See `docs/decisions` for the launch checklist item to switch to a
- * `Secure` `HttpOnly` cookie issued by the API in production.
+ * This cookie contains only a non-secret navigation marker. It is not an
+ * authentication credential; API authorization is enforced separately.
  */
 export const ADMIN_COOKIE_NAME = "lb_admin_session";
