@@ -34,6 +34,7 @@ final class CouponController extends Controller
      */
     public function validate(Request $request): never
     {
+        $this->validateStringFields($request, ['code']);
         $code = trim((string) $request->input('code', ''));
         if ($code === '') {
             $this->error('Validation failed.', 422, [
@@ -49,7 +50,9 @@ final class CouponController extends Controller
         }
 
         try {
-            $quote = $this->orders->quoteCart($items, $code);
+            $city = $request->input('city');
+            if ($city !== null && !is_string($city)) throw new ValidationException(['city' => 'City must be text.']);
+            $quote = $this->orders->quoteCart($items, $code, $city);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         } catch (ConflictException $e) {

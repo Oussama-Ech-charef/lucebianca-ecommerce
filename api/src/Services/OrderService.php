@@ -40,15 +40,18 @@ final class OrderService
     private ?\Closure $shippingNotification;
 
     /** The optional notifier is an internal test seam; production uses EmailService. */
-    public function __construct(?StripePaymentService $stripe = null, ?callable $shippingNotification = null)
-    {
+    public function __construct(
+        ?StripePaymentService $stripe = null,
+        ?callable $shippingNotification = null,
+        ?NotificationService $notifications = null
+    ) {
         $this->orders = new OrderRepository();
         $this->coupons = new CouponRepository();
         $this->paymentAttempts = new PaymentAttemptRepository();
         $this->checkoutRequests = new CheckoutRequestRepository();
         $this->stripe = $stripe ?? new StripePaymentService();
         $this->email = new EmailService();
-        $this->notifications = new NotificationService();
+        $this->notifications = $notifications ?? new NotificationService();
         $this->settings = new \App\Repositories\SettingsRepository();
         $this->shippingNotification = $shippingNotification === null ? null : \Closure::fromCallable($shippingNotification);
     }
@@ -67,7 +70,7 @@ final class OrderService
      *
      * @throws ValidationException When a line is malformed.
      */
-    public function validateCart(array $lines, ?string $couponCode = null): array
+    public function validateCart(array $lines, ?string $couponCode = null, ?string $city = null): array
     {
         $normalized = $this->normalizeLines($lines);
         $rows       = $this->orders->variantsWithProducts(
@@ -125,24 +128,28 @@ final class OrderService
         }
 
         $result = ['lines' => $report, 'valid' => $valid];
+        // Availability can be checked before choosing a city, but no total is
+        // authoritative until a configured delivery city has been supplied.
         if ($valid) {
             $coupon = $this->resolveCheckoutCoupon($this->normalizeCouponCode($couponCode));
-            $resolved = $this->resolveCheckoutLines($normalized, $rows);
-            $quote = $this->quoteForResolvedLines($resolved, $coupon);
-            unset($quote['coupon']);
-            $result['quote'] = $quote;
+            if ($city !== null && trim($city) !== '') {
+                $resolved = $this->resolveCheckoutLines($normalized, $rows);
+                $quote = $this->quoteForResolvedLines($resolved, $coupon, null, $city);
+                unset($quote['coupon']);
+                $result['quote'] = $quote;
+            }
         }
         return $result;
     }
 
     /** Authoritative quote; coupon metadata is retained for the preview controller. */
-    public function quoteCart(array $lines, ?string $couponCode = null): array
+    public function quoteCart(array $lines, ?string $couponCode = null, ?string $city = null): array
     {
         $normalized = $this->normalizeLines($lines);
         $rows = $this->orders->variantsWithProducts(array_column($normalized, 'variant_id'));
         $resolved = $this->resolveCheckoutLines($normalized, $rows);
         $coupon = $this->resolveCheckoutCoupon($this->normalizeCouponCode($couponCode));
-        return $this->quoteForResolvedLines($resolved, $coupon);
+        return $this->quoteForResolvedLines($resolved, $coupon, null, $city);
     }
 
     /**
@@ -235,7 +242,7 @@ final class OrderService
             $resolved = $this->resolveCheckoutLines($normalized, $rows);
             $coupon = $this->resolveCheckoutCoupon($couponCode, true);
             $checkoutSettings = $this->settings->getMultiple(
-                ['shipping_cost', 'free_shipping_threshold', 'payment_' . $paymentMethod . '_enabled', 'whatsapp_number'], true
+                ['shipping_cities', 'free_shipping_threshold', 'payment_' . $paymentMethod . '_enabled', 'whatsapp_number'], true
             );
             if (($checkoutSettings['payment_' . $paymentMethod . '_enabled'] ?? '1') === '0') {
                 throw new ValidationException(['payment_method' => 'This payment method is currently disabled.']);
@@ -246,7 +253,7 @@ final class OrderService
             if ($paymentMethod === 'whatsapp' && !WhatsAppRecipient::isConfiguredNumber($checkoutSettings['whatsapp_number'] ?? null)) {
                 throw new ValidationException(['payment_method' => 'WhatsApp ordering is not configured. Please choose another payment method.']);
             }
-            $totals = $this->quoteForResolvedLines($resolved, $coupon, $checkoutSettings);
+            $totals = $this->quoteForResolvedLines($resolved, $coupon, $checkoutSettings, $city);
             $publicQuote = $totals;
             unset($publicQuote['coupon']);
             if (self::canonicalQuote($publicQuote) !== $reviewedQuote) {
@@ -277,6 +284,9 @@ final class OrderService
             }
             $this->checkoutRequests->complete($keyHash, $orderId);
             $order = $this->requireOrder($orderId);
+            // Notification intent commits with the order. Provider delivery is
+            // owned by the CLI worker, so checkout never waits on Resend.
+            $this->notifications->enqueueCheckoutNotifications($order, $lowStockAlerts);
             $pdo->commit();
         } catch (\Throwable $e) {
             if ($pdo->inTransaction()) {
@@ -287,11 +297,6 @@ final class OrderService
             $abuseGuard?->release();
         }
 
-        foreach ($lowStockAlerts as $alert) {
-            $this->notifications->notifyLowStock($alert['product_name'], $alert['size'], $alert['color'], $alert['stock']);
-        }
-        $this->sendOrderConfirmationEmail($order, $customerName);
-        $this->notifications->notifyNewOrder($order->toArray());
         return $order;
     }
 
@@ -480,12 +485,12 @@ final class OrderService
         return $coupon;
     }
 
-    private function quoteForResolvedLines(array $resolved, ?Coupon $coupon, ?array $checkoutSettings = null): array
+    private function quoteForResolvedLines(array $resolved, ?Coupon $coupon, ?array $checkoutSettings = null, ?string $city = null): array
     {
         $subtotal = $resolved['subtotal_cents'];
         $discount = $coupon === null ? 0 : CouponService::calculateDiscountCents($coupon, $subtotal);
         return ['items' => $resolved['items']]
-            + $this->totalsPayload($subtotal, $discount, $coupon, $checkoutSettings)
+            + $this->totalsPayload($subtotal, $discount, $coupon, $checkoutSettings, $city)
             + ['coupon_code' => $coupon?->code];
     }
 
@@ -590,21 +595,17 @@ final class OrderService
     /**
      * Authoritative shipping in cents from settings (never client-supplied).
      *
-     * Rules (documented in docs/decisions/2026-10-03-shipping-and-inventory-policy.md):
-     * - shipping_cost setting (MAD, default 0 when missing/invalid).
+     * Rules:
+     * - shipping_cities supplies an explicit cost for the selected city.
      * - free_shipping_threshold setting (MAD, 0/disabled = never free).
      * - If threshold > 0 and subtotal >= threshold → free (0).
-     * - Otherwise charge shipping_cost. Regions are informational on
-     *   /shipping until per-region rates are defined by the owner (single
-     *   flat rate today, configurable via admin settings).
+     * - Reject unconfigured cities even if the threshold would be met.
      */
-    public function calculateShippingCents(int $subtotalCents, ?array $checkoutSettings = null): int
+    public function calculateShippingCents(int $subtotalCents, ?array $checkoutSettings = null, ?string $city = null): int
     {
-        $checkoutSettings ??= $this->settings->getMultiple(['shipping_cost', 'free_shipping_threshold']);
-        $costRaw = $checkoutSettings['shipping_cost'] ?? '0';
+        $checkoutSettings ??= $this->settings->getMultiple(['shipping_cities', 'free_shipping_threshold']);
         $thresholdRaw = $checkoutSettings['free_shipping_threshold'] ?? '0';
-        $cost = is_string($costRaw) && preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $costRaw) === 1
-            ? self::moneyInCents($costRaw) : 0;
+        $cost = CityShipping::costCents((string) ($checkoutSettings['shipping_cities'] ?? ''), $city ?? '');
         $threshold = is_string($thresholdRaw) && preg_match('/^\d{1,8}(?:\.\d{1,2})?$/D', $thresholdRaw) === 1
             ? self::moneyInCents($thresholdRaw) : 0;
         if ($threshold > 0 && $subtotalCents >= $threshold) {
@@ -618,9 +619,9 @@ final class OrderService
      *
      * @return array{subtotal: string, shipping: string, total: string}
      */
-    public function previewTotals(int $subtotalCents): array
+    public function previewTotals(int $subtotalCents, string $city): array
     {
-        $shippingCents = $this->calculateShippingCents($subtotalCents);
+        $shippingCents = $this->calculateShippingCents($subtotalCents, null, $city);
         return [
             'subtotal' => number_format($subtotalCents / 100, 2, '.', ''),
             'shipping' => number_format($shippingCents / 100, 2, '.', ''),
@@ -650,9 +651,9 @@ final class OrderService
      *               shipping_cost: string, total_amount: string,
      *               coupon: array<string, mixed>|null}
      */
-    private function totalsPayload(int $subtotalCents, int $discountCents, ?Coupon $coupon, ?array $checkoutSettings = null): array
+    private function totalsPayload(int $subtotalCents, int $discountCents, ?Coupon $coupon, ?array $checkoutSettings = null, ?string $city = null): array
     {
-        $shippingCents = $this->calculateShippingCents($subtotalCents, $checkoutSettings);
+        $shippingCents = $this->calculateShippingCents($subtotalCents, $checkoutSettings, $city);
         $discountCents = max(0, min($discountCents, $subtotalCents));
         $totalCents = max(0, $subtotalCents - $discountCents + $shippingCents);
         if ($subtotalCents > 9999999999 || $totalCents > 9999999999 || $shippingCents > 9999999999) {
@@ -1161,51 +1162,6 @@ final class OrderService
             return false;
         }
         return $value === '0';
-    }
-
-    /**
-     * Sends order confirmation email (best-effort, never fails the order).
-     *
-     * @param Order  $order        The order object with items.
-     * @param string $customerName Customer name for email.
-     */
-    private function sendOrderConfirmationEmail(Order $order, string $customerName): void
-    {
-        // Respect admin toggle (default enabled)
-        try {
-            if ($this->settings->get('notify_customer_order_confirmation') === '0') {
-                return;
-            }
-        } catch (\Throwable) {
-            // ignore settings read errors, proceed to send
-        }
-
-        // Get email from order (now required for all orders)
-        $email = $order->email ?? null;
-
-        // Fallback to user email if order email is missing (backward compatibility)
-        if (($email === null || $email === '') && $order->userId !== null) {
-            $userRepo = new \App\Repositories\UserRepository();
-            $user = $userRepo->findById($order->userId);
-            if ($user !== null) {
-                $email = $user->email;
-            }
-        }
-
-        // If still no email available, skip silently
-        if ($email === null || $email === '') {
-            return;
-        }
-
-        try {
-            $this->email->sendOrderConfirmation($email, $customerName, $order->toArray());
-        } catch (\RuntimeException $e) {
-            // Log failure but don't throw — order placement already succeeded.
-            // Only the order id is logged, never the recipient address.
-            ErrorLogger::logEvent('warning', 'Order confirmation email delivery failed', null, [
-                'order_id' => $order->id,
-            ]);
-        }
     }
 
     /**

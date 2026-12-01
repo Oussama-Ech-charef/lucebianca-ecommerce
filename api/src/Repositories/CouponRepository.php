@@ -3,6 +3,8 @@
 namespace App\Repositories;
 
 use App\Models\Coupon;
+use App\Core\ConflictException;
+use App\Services\CouponDiscount;
 
 /**
  * CouponRepository — persistence for discount codes.
@@ -35,9 +37,9 @@ final class CouponRepository extends Repository
     /**
      * Finds a coupon by primary key.
      */
-    public function findById(int $id): ?Coupon
+    public function findById(int $id, bool $forUpdate = false): ?Coupon
     {
-        $stmt = $this->db->prepare('SELECT * FROM coupons WHERE id = :id LIMIT 1');
+        $stmt = $this->db->prepare('SELECT * FROM coupons WHERE id = :id LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
         $stmt->bindValue(':id', $id, \PDO::PARAM_INT);
         $stmt->execute();
 
@@ -159,6 +161,34 @@ final class CouponRepository extends Repository
      *                                     discount_value, expires_at, is_active.
      */
     public function update(int $id, array $fields): void
+    {
+        $ownsTransaction = !$this->db->inTransaction();
+        if ($ownsTransaction) {
+            $this->db->beginTransaction();
+        }
+        try {
+            $current = $this->findById($id, true);
+            if ($current === null) {
+                throw new ConflictException('Coupon not found.');
+            }
+            $type = (string) ($fields['discount_type'] ?? $current->discountType);
+            $value = (string) ($fields['discount_value'] ?? $current->discountValue);
+            if (array_key_exists('discount_type', $fields) || array_key_exists('discount_value', $fields)) {
+                CouponDiscount::validate($type, $value);
+            }
+            $this->writeFields($id, $fields);
+            if ($ownsTransaction) {
+                $this->db->commit();
+            }
+        } catch (\Throwable $e) {
+            if ($ownsTransaction && $this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            throw $e;
+        }
+    }
+
+    private function writeFields(int $id, array $fields): void
     {
         $allowed = [
             'code'           => true,

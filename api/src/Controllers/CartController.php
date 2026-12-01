@@ -49,7 +49,9 @@ final class CartController extends Controller
             if (is_string($couponCode) && trim($couponCode) !== '') {
                 (new \App\Core\RateLimitMiddleware('coupon_validate', 20, 300))->handle($request);
             }
-            $result = $this->orders->validateCart($lines, $couponCode);
+            $city = $request->input('city');
+            if ($city !== null && !is_string($city)) throw new ValidationException(['city' => 'City must be text.']);
+            $result = $this->orders->validateCart($lines, $couponCode, $city);
         } catch (ValidationException $e) {
             $this->error($e->getMessage(), 422, ['errors' => $e->errors()]);
         }

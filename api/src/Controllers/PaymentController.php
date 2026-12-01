@@ -64,6 +64,7 @@ final class PaymentController extends Controller
      */
     public function initiate(Request $request): never
     {
+        $this->validateStringFields($request, ['email']);
         $orderId = $request->input('order_id');
         $email = trim((string) $request->input('email', ''));
 

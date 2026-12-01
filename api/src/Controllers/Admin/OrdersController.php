@@ -37,6 +37,7 @@ final class OrdersController extends Controller
      */
     public function index(Request $request): never
     {
+        $this->validateStringFields($request, ['status'], true);
         $page    = max(1, (int) $request->query('page', 1));
         $perPage = min(100, max(1, (int) $request->query('per_page', 12)));
 
