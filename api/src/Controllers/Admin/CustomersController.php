@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\Controller;
 use App\Core\Request;
+use App\Repositories\NewsletterRepository;
 use App\Repositories\OrderRepository;
 use App\Repositories\UserRepository;
 
@@ -14,11 +15,13 @@ final class CustomersController extends Controller
 {
     private UserRepository $users;
     private OrderRepository $orders;
+    private NewsletterRepository $newsletter;
 
     public function __construct()
     {
         $this->users = new UserRepository();
         $this->orders = new OrderRepository();
+        $this->newsletter = new NewsletterRepository();
     }
 
     /**
@@ -86,6 +89,27 @@ final class CustomersController extends Controller
                     'total' => $userOrders['total'],
                     'pages' => (int) ceil($userOrders['total'] / $ordersPerPage),
                 ],
+            ],
+        ]);
+    }
+
+    /**
+     * GET /api/admin/customers/subscribers — list active newsletter subscribers with pagination.
+     */
+    public function subscribers(Request $request): never
+    {
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = min(100, max(1, (int) $request->query('per_page', 20)));
+
+        $result = $this->newsletter->paginateActiveSubscribers($page, $perPage);
+
+        $this->json([
+            'data' => $result['items'],
+            'meta' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total' => $result['total'],
+                'pages' => (int) ceil($result['total'] / $perPage),
             ],
         ]);
     }

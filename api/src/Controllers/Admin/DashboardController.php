@@ -4,6 +4,7 @@ namespace App\Controllers\Admin;
 
 use App\Controllers\Controller;
 use App\Core\Request;
+use App\Repositories\NewsletterRepository;
 use App\Repositories\OrderRepository;
 use App\Repositories\ProductRepository;
 use App\Repositories\UserRepository;
@@ -19,12 +20,14 @@ final class DashboardController extends Controller
     private OrderRepository $orders;
     private ProductRepository $products;
     private UserRepository $users;
+    private NewsletterRepository $newsletter;
 
     public function __construct()
     {
         $this->orders = new OrderRepository();
         $this->products = new ProductRepository();
         $this->users = new UserRepository();
+        $this->newsletter = new NewsletterRepository();
     }
 
     /**
@@ -40,6 +43,7 @@ final class DashboardController extends Controller
             'top_products' => $this->getTopSellingProducts(5),
             'recent_orders' => $this->getRecentOrders(10),
             'sales_chart' => $this->getSalesChartData(30), // Last 30 days
+            'newsletter_subscribers' => $this->newsletter->getRecentSubscribers(50),
         ];
 
         $this->json(['data' => $stats]);
@@ -60,11 +64,13 @@ final class DashboardController extends Controller
     {
         $salesData = $this->orders->getSalesOverview();
         $totalCustomers = $this->users->countAll();
+        $totalSubscribers = $this->newsletter->countActiveSubscribers();
 
         return [
             'total_sales' => $salesData['total_sales'],
             'total_orders' => $salesData['total_orders'],
             'total_customers' => $totalCustomers,
+            'total_subscribers' => $totalSubscribers,
         ];
     }
 

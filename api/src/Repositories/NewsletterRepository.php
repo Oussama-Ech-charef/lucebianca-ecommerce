@@ -88,4 +88,68 @@ final class NewsletterRepository extends Repository
 
         return $stmt->fetchAll(PDO::FETCH_ASSOC);
     }
+
+    /**
+     * Count active newsletter subscribers.
+     */
+    public function countActiveSubscribers(): int
+    {
+        $stmt = $this->db->prepare("
+            SELECT COUNT(*) FROM newsletter_subscribers WHERE is_active = 1
+        ");
+        $stmt->execute();
+
+        return (int) $stmt->fetchColumn();
+    }
+
+    /**
+     * Get recent active newsletter subscribers.
+     *
+     * @return array<int, array{id: int, email: string, subscribed_at: string}>
+     */
+    public function getRecentSubscribers(int $limit = 50): array
+    {
+        $bounded = max(1, min(200, $limit));
+        $stmt = $this->db->prepare("
+            SELECT id, email, subscribed_at
+            FROM newsletter_subscribers
+            WHERE is_active = 1
+            ORDER BY subscribed_at DESC
+            LIMIT :limit
+        ");
+        $stmt->bindValue(':limit', $bounded, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
+     * Paginate active newsletter subscribers.
+     *
+     * @return array{items: array<int, array{id: int, email: string, subscribed_at: string}>, total: int}
+     */
+    public function paginateActiveSubscribers(int $page = 1, int $perPage = 20): array
+    {
+        $safePage = max(1, $page);
+        $safePerPage = max(1, min(100, $perPage));
+        $offset = ($safePage - 1) * $safePerPage;
+
+        $total = $this->countActiveSubscribers();
+
+        $stmt = $this->db->prepare("
+            SELECT id, email, subscribed_at
+            FROM newsletter_subscribers
+            WHERE is_active = 1
+            ORDER BY subscribed_at DESC, id DESC
+            LIMIT :limit OFFSET :offset
+        ");
+        $stmt->bindValue(':limit', $safePerPage, PDO::PARAM_INT);
+        $stmt->bindValue(':offset', $offset, PDO::PARAM_INT);
+        $stmt->execute();
+
+        return [
+            'items' => $stmt->fetchAll(PDO::FETCH_ASSOC),
+            'total' => $total,
+        ];
+    }
 }

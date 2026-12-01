@@ -40,7 +40,16 @@ const ADMIN_GROUPS: { title: string; items: NavItem[] }[] = [
     title: "Sales",
     items: [
       { label: "Orders", href: "/admin/orders", icon: OrdersIcon },
-      { label: "Customers", href: "/admin/customers", icon: CustomersIcon },
+      {
+        label: "Customers",
+        href: "/admin/customers",
+        icon: CustomersIcon,
+        defaultTab: "customers",
+        children: [
+          { label: "Customers", href: "/admin/customers", tab: "customers" },
+          { label: "Subscribers", href: "/admin/customers?tab=subscribers", tab: "subscribers" },
+        ],
+      },
       { label: "Coupons", href: "/admin/coupons", icon: CouponsIcon },
     ],
   },

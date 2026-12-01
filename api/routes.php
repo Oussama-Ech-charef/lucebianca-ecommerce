@@ -171,6 +171,7 @@ $router->get('/api/admin/dashboard-stats', [DashboardController::class, 'show'],
 
 // Customers
 $router->get('/api/admin/customers', [CustomersController::class, 'index'], $adminMiddleware);
+$router->get('/api/admin/customers/subscribers', [CustomersController::class, 'subscribers'], $adminMiddleware);
 $router->get('/api/admin/customers/{id}', [CustomersController::class, 'show'], $adminMiddleware);
 
 // Categories

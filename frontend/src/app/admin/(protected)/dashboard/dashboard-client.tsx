@@ -18,6 +18,13 @@ type Overview = {
   total_sales: string | number | null;
   total_orders: number | null;
   total_customers: number | null;
+  total_subscribers?: number | null;
+};
+
+type NewsletterSubscriber = {
+  id?: number;
+  email: string;
+  subscribed_at: string;
 };
 
 type SalesPoint = {
@@ -50,6 +57,7 @@ type DashboardStats = {
   top_products: TopProduct[];
   recent_orders: RecentOrder[];
   sales_chart: SalesPoint[];
+  newsletter_subscribers?: NewsletterSubscriber[];
 };
 
 // ---------- Helpers ----------
@@ -458,10 +466,15 @@ export default function DashboardClient() {
     );
   }
 
-  const overview = stats.overview ?? { total_sales: "0", total_orders: 0, total_customers: 0 };
+  const overview = stats.overview ?? { total_sales: "0", total_orders: 0, total_customers: 0, total_subscribers: 0 };
   const totalSales = toNumber(overview.total_sales);
   const totalOrders = typeof overview.total_orders === "number" ? overview.total_orders : toNumber(overview.total_orders);
   const totalCustomers = typeof overview.total_customers === "number" ? overview.total_customers : toNumber(overview.total_customers);
+  const newsletterSubscribers = Array.isArray(stats.newsletter_subscribers) ? stats.newsletter_subscribers : [];
+  const totalSubscribers =
+    typeof overview.total_subscribers === "number"
+      ? overview.total_subscribers
+      : newsletterSubscribers.length;
 
   const statusEntries = Object.entries(stats.order_status_breakdown ?? {});
   const totalStatusCount = statusEntries.reduce((sum, [, c]) => sum + (Number.isFinite(c) ? c : 0), 0);
@@ -478,7 +491,7 @@ export default function DashboardClient() {
       </div>
 
       {/* Summary cards */}
-      <div className="mt-6 grid gap-4 sm:grid-cols-3">
+      <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs">
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Total sales</p>
@@ -504,6 +517,14 @@ export default function DashboardClient() {
           </div>
           <p className="mt-2.5 font-serif text-2xl font-medium tabular-nums text-neutral-900">{totalCustomers}</p>
           <p className="mt-1 text-xs text-neutral-500">Registered accounts</p>
+        </div>
+        <div className="rounded-xl border border-neutral-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center justify-between">
+            <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Subscribers</p>
+            <span className="rounded-lg bg-neutral-100 px-2 py-0.5 text-[11px] font-medium text-neutral-600">Newsletter</span>
+          </div>
+          <p className="mt-2.5 font-serif text-2xl font-medium tabular-nums text-neutral-900">{totalSubscribers}</p>
+          <p className="mt-1 text-xs text-neutral-500">Active email subscribers</p>
         </div>
       </div>
 
@@ -677,6 +698,48 @@ export default function DashboardClient() {
               ))}
             </div>
           </>
+        )}
+      </section>
+
+      {/* Newsletter subscribers */}
+      <section className="mt-6 rounded-xl border border-neutral-200 bg-white shadow-xs" aria-labelledby="newsletter-subscribers-heading">
+        <div className="flex items-center justify-between gap-4 border-b border-neutral-200 px-4 py-3 sm:px-5">
+          <div>
+            <h2 id="newsletter-subscribers-heading" className="text-sm font-semibold text-neutral-900">
+              Newsletter subscribers
+            </h2>
+            <p className="text-xs text-neutral-500">
+              Emails submitted via the storefront footer
+            </p>
+          </div>
+          <span className="rounded-full bg-neutral-100 px-2.5 py-0.5 text-xs font-medium text-neutral-700">
+            {totalSubscribers} active
+          </span>
+        </div>
+
+        {newsletterSubscribers.length === 0 ? (
+          <p className="px-4 py-10 text-center text-sm text-neutral-500 sm:px-5">
+            No newsletter subscribers yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-neutral-200 bg-neutral-50">
+                <tr className="text-xs uppercase tracking-wide text-neutral-500">
+                  <th className="px-4 py-3 font-medium">Email</th>
+                  <th className="px-4 py-3 font-medium">Subscribed</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-neutral-100">
+                {newsletterSubscribers.map((sub, idx) => (
+                  <tr key={sub.id ?? `${sub.email}-${idx}`} className="hover:bg-neutral-50/60">
+                    <td className="px-4 py-3 font-medium text-neutral-900">{sub.email}</td>
+                    <td className="px-4 py-3 text-neutral-600">{formatDate(sub.subscribed_at)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         )}
       </section>
     </div>

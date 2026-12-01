@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -19,28 +19,57 @@ type Customer = {
   created_at: string;
 };
 
+type PaginationMeta = {
+  page: number;
+  per_page: number;
+  total: number;
+  pages: number;
+};
+
 type CustomersResponse = {
   data: Customer[];
-  meta: {
-    page: number;
-    per_page: number;
-    total: number;
-    pages: number;
-  };
+  meta: PaginationMeta;
+};
+
+type Subscriber = {
+  id: number;
+  email: string;
+  subscribed_at: string;
+};
+
+type SubscribersResponse = {
+  data: Subscriber[];
+  meta: PaginationMeta;
 };
 
 type CustomerDetail = Customer & {
   orders: { id: number; customer_name: string; total_amount: string; status: string; payment_status: string; payment_method: string; created_at: string }[];
-  orders_meta?: CustomersResponse["meta"];
+  orders_meta?: PaginationMeta;
 };
 
 export default function CustomersClient() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const activeTab: "customers" | "subscribers" =
+    searchParams.get("tab") === "subscribers" ? "subscribers" : "customers";
+
+  function setActiveTab(tab: "customers" | "subscribers") {
+    const target = tab === "customers" ? "/admin/customers" : "/admin/customers?tab=subscribers";
+    router.replace(target, { scroll: false });
+  }
+
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [meta, setMeta] = useState<CustomersResponse["meta"] | null>(null);
+  const [meta, setMeta] = useState<PaginationMeta | null>(null);
+
+  const [subscribers, setSubscribers] = useState<Subscriber[]>([]);
+  const [subLoading, setSubLoading] = useState(true);
+  const [subError, setSubError] = useState<string | null>(null);
+  const [subPage, setSubPage] = useState(1);
+  const [subMeta, setSubMeta] = useState<PaginationMeta | null>(null);
+
   const [viewCustomer, setViewCustomer] = useState<CustomerDetail | null>(null);
   const [viewLoading, setViewLoading] = useState(false);
   const [viewError, setViewError] = useState<string | null>(null);
@@ -90,6 +119,52 @@ export default function CustomersClient() {
     fetchCustomers(page);
   }, [page, router]);
 
+  useEffect(() => {
+    if (activeTab !== "subscribers") return;
+
+    async function fetchSubscribers(pageNum: number) {
+      setSubLoading(true);
+      setSubError(null);
+
+      try {
+        const session = getAdminSession();
+        if (session === null) {
+          setSubError("Your session has expired. Please sign in again.");
+          clearAdminSession();
+          router.replace("/admin/login");
+          setSubLoading(false);
+          return;
+        }
+
+        const response = await adminRequest(
+          `/api/admin/customers/subscribers?page=${pageNum}&per_page=20`,
+          session,
+        );
+
+        if (response.status === 401) {
+          setSubError("Your session has expired. Please sign in again.");
+          clearAdminSession();
+          router.replace("/admin/login");
+          return;
+        }
+
+        if (!response.ok) {
+          throw new Error("Failed to fetch subscribers");
+        }
+
+        const result: SubscribersResponse = await response.json();
+        setSubscribers(result.data);
+        setSubMeta(result.meta);
+      } catch (err) {
+        setSubError(err instanceof Error ? err.message : "Failed to load subscribers");
+      } finally {
+        setSubLoading(false);
+      }
+    }
+
+    fetchSubscribers(subPage);
+  }, [activeTab, subPage, router]);
+
   const isViewOpen = viewCustomer !== null;
   const customerContainerRef = useRef<HTMLDivElement | null>(null);
   const customerDialogRef = useRef<HTMLDivElement | null>(null);
@@ -127,27 +202,130 @@ export default function CustomersClient() {
     setViewCustomer(null);
   }
 
-  if (loading) {
-    return (
-      <div className="p-6">
-        <p className="text-sm text-neutral-500">Loading customers...</p>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="p-6">
-        <p className="text-sm text-red-600">{error}</p>
-      </div>
-    );
-  }
-
   return (
     <div className="p-6">
-      <h1 className="mb-6 text-2xl font-semibold">Customers</h1>
+      <h1 className="text-2xl font-semibold">Customers</h1>
+      <p className="mt-1 text-sm text-neutral-500">
+        Manage registered customers and storefront newsletter subscribers.
+      </p>
 
-      {customers.length === 0 ? (
+      <div className="mt-6 mb-6 -mx-6 overflow-x-auto px-6">
+        <div className="flex gap-2 border-b border-neutral-200">
+          <button
+            type="button"
+            onClick={() => setActiveTab("customers")}
+            className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${
+              activeTab === "customers"
+                ? "border-neutral-900 text-neutral-900"
+                : "border-transparent text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            Customers
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("subscribers")}
+            className={`shrink-0 whitespace-nowrap border-b-2 px-4 py-2 text-sm font-medium ${
+              activeTab === "subscribers"
+                ? "border-neutral-900 text-neutral-900"
+                : "border-transparent text-neutral-600 hover:text-neutral-900"
+            }`}
+          >
+            Subscribers
+          </button>
+        </div>
+      </div>
+
+      {activeTab === "subscribers" ? (
+        subLoading ? (
+          <p className="text-sm text-neutral-500">Loading subscribers...</p>
+        ) : subError ? (
+          <p className="text-sm text-red-600">{subError}</p>
+        ) : subscribers.length === 0 ? (
+          <p className="text-sm text-neutral-500">No newsletter subscribers yet.</p>
+        ) : (
+          <>
+            <div className="hidden overflow-x-auto rounded-lg border border-neutral-200 md:block">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-neutral-200 bg-neutral-50">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Email</th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 font-medium">Subscribed</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {subscribers.map((subscriber) => (
+                    <tr key={subscriber.id} className="border-b border-neutral-100">
+                      <td className="px-4 py-3 font-medium break-words">{subscriber.email}</td>
+                      <td className="px-4 py-3">
+                        <span className="inline-block rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-700">
+                          Active
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-neutral-600">
+                        {new Date(subscriber.subscribed_at).toLocaleDateString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="grid gap-4 md:hidden">
+              {subscribers.map((subscriber) => (
+                <div
+                  key={subscriber.id}
+                  className="rounded-lg border border-neutral-200 bg-white p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <p className="font-medium break-all text-neutral-900">{subscriber.email}</p>
+                    <span className="shrink-0 rounded bg-green-100 px-2 py-1 text-xs font-medium text-green-700">
+                      Active
+                    </span>
+                  </div>
+                  <dl className="mt-3 flex justify-between gap-3 text-sm">
+                    <dt className="text-neutral-500">Subscribed</dt>
+                    <dd className="text-neutral-600">
+                      {new Date(subscriber.subscribed_at).toLocaleDateString()}
+                    </dd>
+                  </dl>
+                </div>
+              ))}
+            </div>
+
+            {subMeta && subMeta.pages > 1 && (
+              <div className="mt-4 flex items-center justify-between">
+                <p className="text-sm text-neutral-600">
+                  Page {subMeta.page} of {subMeta.pages} ({subMeta.total} total)
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setSubPage((p) => Math.max(1, p - 1))}
+                    disabled={subPage === 1}
+                    className="rounded border border-neutral-300 px-3 py-1 text-sm disabled:opacity-50"
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubPage((p) => Math.min(subMeta.pages, p + 1))}
+                    disabled={subPage === subMeta.pages}
+                    className="rounded border border-neutral-300 px-3 py-1 text-sm disabled:opacity-50"
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )
+      ) : loading ? (
+        <p className="text-sm text-neutral-500">Loading customers...</p>
+      ) : error ? (
+        <p className="text-sm text-red-600">{error}</p>
+      ) : customers.length === 0 ? (
         <p className="text-sm text-neutral-500">No customers found.</p>
       ) : (
         <>
