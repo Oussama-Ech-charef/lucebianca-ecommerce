@@ -39,7 +39,10 @@ final class Database
         $host = Env::get('DB_HOST', '127.0.0.1');
         $port = Env::get('DB_PORT', '3306');
         $name = Env::get('DB_NAME', 'lucebianca');
-        $user = Env::get('DB_USER', 'root');
+        // Never silently fall back to the database superuser. The example
+        // environment uses this dedicated application-account name; deployed
+        // environments must still supply its own least-privilege credentials.
+        $user = Env::get('DB_USER', 'lucebianca_app');
         $pass = (string) (Env::get('DB_PASS') ?? '');
 
         // utf8mb4: full Arabic character support (schema requirement).

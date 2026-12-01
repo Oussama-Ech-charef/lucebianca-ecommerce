@@ -12,8 +12,22 @@ namespace App\Core;
  */
 final class Validator
 {
+    public const BCRYPT_MAX_PASSWORD_BYTES = 72;
     private function __construct()
     {
+    }
+
+    /** Accept integers and canonical integer strings, never fractional or boolean values. */
+    public static function nonNegativeIntegerBetween(mixed $value, int $minimum, int $maximum): bool
+    {
+        if (is_int($value)) {
+            return $value >= 0 && $value >= $minimum && $value <= $maximum;
+        }
+        if (!is_string($value) || preg_match('/\A(?:0|[1-9][0-9]*)\z/D', $value) !== 1) {
+            return false;
+        }
+        $integer = filter_var($value, FILTER_VALIDATE_INT);
+        return $integer !== false && $integer >= $minimum && $integer <= $maximum;
     }
 
     /**
@@ -22,7 +36,8 @@ final class Validator
      * Rules format: field => list of rule names, e.g.
      *   ['email' => ['required', 'email'],
      *    'password' => ['required', ['min', 8]]]
-     * Supported rules: 'required', 'email', 'min' (needs a numeric param).
+     * Supported rules: 'required', 'string', 'email', 'min', 'max_chars'
+     * and 'max_bytes' (the last three accept a numeric parameter).
      *
      * @param array<string, mixed>             $data  Field values to check.
      * @param array<string, list<string|array>> $rules Field => rules.
@@ -42,6 +57,12 @@ final class Validator
                 $label = ucfirst(str_replace('_', ' ', $field));
 
                 switch ($name) {
+                    case 'string':
+                        if ($value !== null && !is_string($value)) {
+                            $errors[$field] = "{$label} must be a string.";
+                        }
+                        break;
+
                     case 'required':
                         if ($value === null || (is_string($value) && trim($value) === '')) {
                             $errors[$field] = "{$label} is required.";
@@ -57,6 +78,18 @@ final class Validator
                     case 'min':
                         if ($value !== null && strlen((string) $value) < (int) $param) {
                             $errors[$field] = "{$label} must be at least {$param} characters.";
+                        }
+                        break;
+
+                    case 'max_bytes':
+                        if (is_string($value) && strlen($value) > (int) $param) {
+                            $errors[$field] = "{$label} must be at most {$param} bytes.";
+                        }
+                        break;
+
+                    case 'max_chars':
+                        if (is_string($value) && mb_strlen($value, 'UTF-8') > (int) $param) {
+                            $errors[$field] = "{$label} must be at most {$param} characters.";
                         }
                         break;
                 }

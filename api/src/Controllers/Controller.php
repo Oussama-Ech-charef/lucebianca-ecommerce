@@ -15,6 +15,21 @@ use App\Core\Response;
  */
 abstract class Controller
 {
+    /** Reject non-string authentication inputs before converting them. */
+    protected function validateStringFields(Request $request, array $fields, bool $query = false): void
+    {
+        $values = [];
+        $rules = [];
+        foreach ($fields as $field) {
+            $values[$field] = $query ? $request->query($field) : $request->input($field);
+            $rules[$field] = ['string'];
+        }
+        $errors = \App\Core\Validator::validate($values, $rules);
+        if ($errors !== []) {
+            $this->error('Validation failed.', 422, ['errors' => $errors]);
+        }
+    }
+
     /**
      * Sends a JSON response.
      *

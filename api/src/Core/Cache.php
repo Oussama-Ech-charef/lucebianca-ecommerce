@@ -47,7 +47,8 @@ final class Cache
             'allowed_classes' => [\App\Models\Product::class],
         ]);
 
-        if ($data === false || !is_array($data)) {
+        if (!is_array($data) || !isset($data['expires_at']) || !is_int($data['expires_at'])
+            || !array_key_exists('value', $data)) {
             return null;
         }
 
@@ -100,7 +101,13 @@ final class Cache
                 }
             }
             $temporary = null;
-            $this->sweep();
+            // Reads enforce TTL. Only scan and deserialize entries when the
+            // directory exceeds its entry budget; this keeps ordinary writes
+            // from repeatedly loading every cached value.
+            $files = glob($this->cacheDir . '/*.cache');
+            if ($files !== false && count($files) > $this->maxEntries) {
+                $this->sweep();
+            }
         } finally {
             if (is_string($temporary) && is_file($temporary)) {
                 @unlink($temporary);
@@ -122,9 +129,24 @@ final class Cache
      */
     public function clear(): void
     {
-        $files = glob($this->cacheDir . '/*.cache');
-        foreach ($files as $file) {
-            @unlink($file);
+        $lock = $this->generationLock(LOCK_EX);
+        if ($lock === null) {
+            throw new \RuntimeException('Cache invalidation lock is unavailable.');
+        }
+        try {
+            // Change the generation before removing entries. An in-flight
+            // miss using the previous generation must not repopulate them.
+            rewind($lock);
+            $generation = bin2hex(random_bytes(16));
+            if (!ftruncate($lock, 0) || fwrite($lock, $generation) !== strlen($generation) || !fflush($lock)) {
+                throw new \RuntimeException('Cache invalidation marker could not be written.');
+            }
+            foreach (glob($this->cacheDir . '/*.cache') ?: [] as $file) {
+                @unlink($file);
+            }
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
         }
     }
 
@@ -170,10 +192,37 @@ final class Cache
             return $value;
         }
 
+        $lock = $this->generationLock(LOCK_SH);
+        if ($lock === null) return $callback();
+        try {
+            rewind($lock);
+            $generation = stream_get_contents($lock);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
         $value = $callback();
-        $this->set($key, $value, $ttl);
+        $lock = $this->generationLock(LOCK_SH);
+        if ($lock === null) return $value;
+        try {
+            rewind($lock);
+            $current = stream_get_contents($lock);
+            if ($generation !== false && $current === $generation) $this->set($key, $value, $ttl);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
 
         return $value;
+    }
+
+    /** @return resource|null */
+    private function generationLock(int $mode)
+    {
+        $handle = @fopen($this->cacheDir . '/.generation.lock', 'c+');
+        if ($handle === false) return null;
+        if (!flock($handle, $mode)) { fclose($handle); return null; }
+        return $handle;
     }
 
     /**

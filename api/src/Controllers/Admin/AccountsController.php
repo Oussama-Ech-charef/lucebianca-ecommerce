@@ -7,6 +7,7 @@ use App\Core\ConflictException;
 use App\Core\Request;
 use App\Core\RequestContext;
 use App\Core\ValidationException;
+use App\Core\Validator;
 use App\Repositories\AdminRepository;
 
 /**
@@ -22,7 +23,7 @@ use App\Repositories\AdminRepository;
 final class AccountsController extends Controller
 {
     private const MIN_PASSWORD_LENGTH = 8;
-    private const MAX_PASSWORD_LENGTH = 200;
+    private const MAX_PASSWORD_LENGTH = Validator::BCRYPT_MAX_PASSWORD_BYTES;
 
     private AdminRepository $admins;
 
@@ -204,7 +205,7 @@ final class AccountsController extends Controller
         if (strlen($password) < self::MIN_PASSWORD_LENGTH) {
             $errors['password'] = 'Password must be at least ' . self::MIN_PASSWORD_LENGTH . ' characters.';
         } elseif (strlen($password) > self::MAX_PASSWORD_LENGTH) {
-            $errors['password'] = 'Password must be at most ' . self::MAX_PASSWORD_LENGTH . ' characters.';
+            $errors['password'] = 'Password must be at most ' . self::MAX_PASSWORD_LENGTH . ' bytes.';
         }
     }
 

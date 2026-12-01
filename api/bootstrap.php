@@ -128,6 +128,8 @@ if ($origin !== '' && in_array($origin, $allowedOrigins, true)) {
     header('Vary: Origin');
     // Required for HttpOnly refresh cookies (credentials:include).
     header('Access-Control-Allow-Credentials: true');
+    // Browser clients need this response header to honor rate-limit delays.
+    header('Access-Control-Expose-Headers: Retry-After');
 }
 header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
 header('Access-Control-Allow-Headers: Content-Type, Authorization, X-CSRF-Token, X-Order-Token, Idempotency-Key');

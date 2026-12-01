@@ -54,8 +54,10 @@ $router = new Router();
 // --- Security middleware ---
 // Rate limiting: 5 attempts per 5 minutes for login/register, 3 per 10 minutes for contact, 5 per 5 min for admin login
 $loginRateLimit = new RateLimitMiddleware('login', 5, 300);
+$googleRateLimit = new RateLimitMiddleware('google_login', 5, 300);
 $registerRateLimit = new RateLimitMiddleware('register', 5, 300);
 $contactRateLimit = new RateLimitMiddleware('contact', 3, 600);
+$newsletterRateLimit = new RateLimitMiddleware('newsletter', 3, 600);
 $adminLoginRateLimit = new RateLimitMiddleware('admin_login', 5, 300);
 $passwordResetRateLimit = new RateLimitMiddleware('password_reset', 5, 900);
 $verificationResendRateLimit = new RateLimitMiddleware('verification_resend', 5, 900);
@@ -69,6 +71,7 @@ $csrfProtection = new CsrfMiddleware();
 
 // --- Health / smoke test ---
 $router->get('/api/health', [HealthController::class, 'show']);
+$router->get('/api/ready', [HealthController::class, 'ready']);
 
 // --- CSRF token endpoint (public, used by frontend) ---
 $router->get('/api/csrf-token', [CsrfController::class, 'show']);
@@ -83,6 +86,7 @@ $router->get('/api/sizes', [SizeController::class, 'index']);
 $router->get('/api/colors', [ColorController::class, 'index']);
 
 // --- Reviews (public submission requires auth) ---
+$router->get('/api/products/{slug}/reviews', [ReviewController::class, 'index']);
 $router->post('/api/products/{slug}/reviews', [ReviewController::class, 'store'], [$csrfProtection]);
 
 // --- Wishlist (authenticated customers only) ---
@@ -94,7 +98,7 @@ $router->delete('/api/wishlist/{productId}', [WishlistController::class, 'destro
 // Subscribe is CSRF-guarded + rate-limited; unsubscribe is a signed-token
 // POST (state-changing, never GET — scanners/prefetchers must not mutate).
 // GET only validates the emailed link (read-only) for the confirm page.
-$router->post('/api/newsletter/subscribe', [NewsletterController::class, 'subscribe'], [$csrfProtection, $contactRateLimit]);
+$router->post('/api/newsletter/subscribe', [NewsletterController::class, 'subscribe'], [$csrfProtection, $newsletterRateLimit]);
 $router->post('/api/newsletter/unsubscribe', [NewsletterController::class, 'unsubscribe']);
 $router->get('/api/newsletter/unsubscribe', [NewsletterController::class, 'verify']);
 
@@ -118,7 +122,7 @@ $router->post('/api/auth/register', [AuthController::class, 'register'], [$regis
 $router->post('/api/auth/login', [AuthController::class, 'login'], [$loginRateLimit]);
 $router->post('/api/auth/refresh', [AuthController::class, 'refresh']);
 $router->post('/api/auth/logout', [AuthController::class, 'logout']);
-$router->post('/api/auth/google', [AuthController::class, 'google']);
+$router->post('/api/auth/google', [AuthController::class, 'google'], [$googleRateLimit]);
 $router->get('/api/auth/verify-email', [AuthController::class, 'verifyEmail']);
 $router->post('/api/auth/resend-verification', [AuthController::class, 'resendVerification'], [$verificationResendRateLimit]);
 $router->post('/api/auth/forgot-password', [AuthController::class, 'forgotPassword'], [$passwordResetRateLimit]);
@@ -133,7 +137,7 @@ $router->get('/api/account/orders', [AccountController::class, 'orders'], $custo
 $router->get('/api/settings/public', [SettingsController::class, 'publicIndex']);
 
 // --- Contact form (rate-limited + CSRF protected) ---
-$router->post('/api/contact', [ContactController::class, 'store'], [$contactRateLimit, $csrfProtection]);
+$router->post('/api/contact', [ContactController::class, 'store'], [$csrfProtection, $contactRateLimit]);
 
 // --- Admin (JWT + role check on every admin route) ---
 $adminMiddleware = [new AuthMiddleware('admin')];
@@ -155,6 +159,8 @@ $router->post('/api/admin/products', [ProductsController::class, 'store'], $admi
 $router->put('/api/admin/products/{id}', [ProductsController::class, 'update'], $adminCsrf);
 $router->delete('/api/admin/products/{id}', [ProductsController::class, 'destroy'], $adminCsrf);
 $router->post('/api/admin/products/{id}/images', [ProductsController::class, 'uploadImages'], $adminCsrf);
+$router->get('/api/admin/media', [\App\Controllers\Admin\MediaController::class, 'index'], $adminMiddleware);
+$router->post('/api/admin/products/{id}/library-images', [ProductsController::class, 'attachLibraryImages'], $adminCsrf);
 $router->post('/api/admin/products/{id}/variants', [ProductsController::class, 'storeVariant'], $adminCsrf);
 $router->put('/api/admin/variants/{id}', [ProductsController::class, 'updateVariant'], $adminCsrf);
 $router->delete('/api/admin/variants/{id}', [ProductsController::class, 'destroyVariant'], $adminCsrf);
