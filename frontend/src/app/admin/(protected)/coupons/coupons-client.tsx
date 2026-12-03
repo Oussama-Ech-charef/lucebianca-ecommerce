@@ -4,6 +4,7 @@ import { useActionDialog } from "@/components/action-dialog";
 import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
 import { useToast } from "@/components/toast";
+import { FloatingInput } from "@/components/floating-field";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -265,8 +266,6 @@ export default function CouponsClient() {
     }
   }
 
-  const inputClass =
-    "mt-1 block w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
   const labelClass = "block text-sm font-medium text-neutral-700";
 
   return (
@@ -450,11 +449,9 @@ export default function CouponsClient() {
           </h2>
           <form onSubmit={handleSubmit} className="mt-4 space-y-4" noValidate>
             <div>
-              <label htmlFor="coupon-code" className={labelClass}>
-                Code
-              </label>
-              <input
+              <FloatingInput
                 id="coupon-code"
+                label="Code"
                 type="text"
                 autoComplete="off"
                 spellCheck={false}
@@ -463,8 +460,7 @@ export default function CouponsClient() {
                 onChange={(event) =>
                   setForm((current) => ({ ...current, code: event.target.value }))
                 }
-                placeholder="e.g. WELCOME10"
-                className={`${inputClass} uppercase placeholder:normal-case`}
+                className="uppercase"
               />
               <p className="mt-1 text-xs text-neutral-500">
                 Letters, numbers, hyphens and underscores (2–40 characters).
@@ -494,11 +490,9 @@ export default function CouponsClient() {
             </div>
 
             <div>
-              <label htmlFor="coupon-value" className={labelClass}>
-                Discount value
-              </label>
-              <input
+              <FloatingInput
                 id="coupon-value"
+                label="Discount value"
                 type="number"
                 inputMode="decimal"
                 min="0.01"
@@ -511,8 +505,6 @@ export default function CouponsClient() {
                     discount_value: event.target.value,
                   }))
                 }
-                placeholder={form.discount_type === "percentage" ? "10" : "50.00"}
-                className={inputClass}
               />
               <p className="mt-1 text-xs text-neutral-500">
                 {form.discount_type === "percentage"
@@ -522,11 +514,9 @@ export default function CouponsClient() {
             </div>
 
             <div>
-              <label htmlFor="coupon-expiry" className={labelClass}>
-                Expires at (optional)
-              </label>
-              <input
+              <FloatingInput
                 id="coupon-expiry"
+                label="Expires at (optional)"
                 type="datetime-local"
                 value={form.expires_at}
                 onChange={(event) =>
@@ -535,7 +525,6 @@ export default function CouponsClient() {
                     expires_at: event.target.value,
                   }))
                 }
-                className={inputClass}
               />
               <p className="mt-1 text-xs text-neutral-500">
                 Leave empty for a coupon that never expires.

@@ -2,18 +2,57 @@
 
 import { useState, type InputHTMLAttributes } from "react";
 
-type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type">;
+type PasswordInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & {
+  label?: string;
+  containerClassName?: string;
+  labelClassName?: string;
+  error?: boolean;
+};
 
 export default function PasswordInput({
   className = "",
+  label,
+  containerClassName = "",
+  labelClassName = "",
+  error = false,
+  id,
+  placeholder,
   ...props
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
 
+  if (label) {
+    return (
+      <div className={`floating-field ${containerClassName}`}>
+        <input
+          {...props}
+          id={id}
+          placeholder=" "
+          type={visible ? "text" : "password"}
+          className={`floating-input pr-10 ${error ? "floating-input--error" : ""} ${className}`}
+        />
+        <label htmlFor={id} className={`floating-label ${labelClassName}`}>
+          {label}
+        </label>
+        <button
+          type="button"
+          onClick={() => setVisible((prev) => !prev)}
+          aria-label={visible ? "Hide password" : "Show password"}
+          aria-pressed={visible}
+          className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-md text-neutral-400 transition-colors hover:text-neutral-700 focus:outline-none focus-visible:text-neutral-900"
+        >
+          {visible ? <EyeOffIcon /> : <EyeIcon />}
+        </button>
+      </div>
+    );
+  }
+
   return (
-    <div className="relative">
+    <div className={`relative ${containerClassName}`}>
       <input
         {...props}
+        id={id}
+        placeholder={placeholder}
         type={visible ? "text" : "password"}
         className={`${className} pr-10`}
       />

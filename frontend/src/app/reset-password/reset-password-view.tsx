@@ -8,9 +8,6 @@ import PasswordInput from "@/components/password-input";
 import { ApiError } from "@/lib/api";
 import { resetCustomerPassword } from "@/lib/customer-auth";
 
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
-
 export default function ResetPasswordView() {
   const searchParams = useSearchParams();
   const token = searchParams.get("token") ?? "";
@@ -56,34 +53,23 @@ export default function ResetPasswordView() {
         Choose a new password (single-use link, expires in 1 hour).
       </p>
       <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-4">
-        <div>
-          <label htmlFor="reset-password" className="text-sm text-neutral-700">
-            New password
-          </label>
-          <PasswordInput
-            id="reset-password"
-            autoComplete="new-password"
-            required
-            minLength={8}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="At least 8 characters"
-            className={inputClass}
-          />
-        </div>
-        <div>
-          <label htmlFor="reset-confirm" className="text-sm text-neutral-700">
-            Confirm password
-          </label>
-          <PasswordInput
-            id="reset-confirm"
-            autoComplete="new-password"
-            required
-            value={confirm}
-            onChange={(e) => setConfirm(e.target.value)}
-            className={inputClass}
-          />
-        </div>
+        <PasswordInput
+          id="reset-password"
+          label="New password"
+          autoComplete="new-password"
+          required
+          minLength={8}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        <PasswordInput
+          id="reset-confirm"
+          label="Confirm password"
+          autoComplete="new-password"
+          required
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
         {error ? (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             {error}

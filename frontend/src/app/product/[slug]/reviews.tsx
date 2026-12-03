@@ -6,6 +6,7 @@ import { ApiError, api, fetchCsrfToken } from "@/lib/api";
 import { useCustomerSession } from "@/lib/customer-auth";
 import { customerRequest } from "@/lib/customer-request";
 import { useToast } from "@/components/toast";
+import { FloatingTextarea } from "@/components/floating-field";
 
 type ReviewItem = {
   id: number;
@@ -210,20 +211,14 @@ export default function ProductReviews({ slug, reviews: initialReviews, averageR
             </p>
           </div>
 
-          <div>
-            <label htmlFor="review-comment" className="mb-2 block text-sm font-medium text-neutral-700">
-              Comment
-            </label>
-            <textarea
-              id="review-comment"
-              rows={4}
-              value={comment}
-              onChange={(e) => setComment(e.target.value)}
-              placeholder="Share your thoughts about this product..."
-              aria-describedby={error ? "review-form-error" : undefined}
-              className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
-            />
-          </div>
+          <FloatingTextarea
+            id="review-comment"
+            label="Comment"
+            rows={4}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+            aria-describedby={error ? "review-form-error" : undefined}
+          />
 
           <button
             type="submit"

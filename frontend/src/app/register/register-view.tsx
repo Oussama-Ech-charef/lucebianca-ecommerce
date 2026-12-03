@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import GoogleSignInButton from "@/components/google-signin-button";
+import { FloatingInput } from "@/components/floating-field";
 import PasswordInput from "@/components/password-input";
 import {
   getCustomerSession,
@@ -24,9 +25,6 @@ import {
  * Google OAuth creates the account automatically (verified email) when
  * configured.
  */
-
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function RegisterView() {
   const router = useRouter();
@@ -82,71 +80,49 @@ export default function RegisterView() {
         Join Luce Bianca for faster checkout and order history.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8" noValidate>
-        <label
-          htmlFor="register-name"
-          className="block text-sm font-medium text-neutral-700"
-        >
-          Full name
-        </label>
-        <input
+      <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
+        <FloatingInput
           id="register-name"
+          label="Full name"
           type="text"
           autoComplete="name"
           required
           value={name}
           onChange={(event) => setName(event.target.value)}
-          className={inputClass}
         />
 
-        <label
-          htmlFor="register-email"
-          className="mt-5 block text-sm font-medium text-neutral-700"
-        >
-          Email
-        </label>
-        <input
+        <FloatingInput
           id="register-email"
+          label="Email"
           type="email"
           autoComplete="email"
           required
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className={inputClass}
         />
 
-        <label
-          htmlFor="register-phone"
-          className="mt-5 block text-sm font-medium text-neutral-700"
-        >
-          Phone <span className="font-normal text-neutral-400">(optional)</span>
-        </label>
-        <input
+        <FloatingInput
           id="register-phone"
+          label="Phone (optional)"
           type="tel"
           autoComplete="tel"
           value={phone}
           onChange={(event) => setPhone(event.target.value)}
-          className={inputClass}
         />
 
-        <label
-          htmlFor="register-password"
-          className="mt-5 block text-sm font-medium text-neutral-700"
-        >
-          Password
-        </label>
-        <PasswordInput
-          id="register-password"
-          autoComplete="new-password"
-          required
-          value={password}
-          onChange={(event) => setPassword(event.target.value)}
-          className={inputClass}
-        />
-        <p className="mt-1.5 text-xs text-neutral-400">
-          At least 8 characters.
-        </p>
+        <div>
+          <PasswordInput
+            id="register-password"
+            label="Password"
+            autoComplete="new-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          <p className="mt-1.5 text-xs text-neutral-400">
+            At least 8 characters.
+          </p>
+        </div>
         <p className="mt-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-xs text-neutral-600">
           After creating your account we&apos;ll send a verification email to
           confirm your address.

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { submitContactMessage } from "@/lib/storefront";
 import { useCustomerSession } from "@/lib/customer-auth";
 import { useToast } from "@/components/toast";
+import { FloatingInput, FloatingTextarea } from "@/components/floating-field";
 
 /**
  * /contact — working contact form with anti-spam protection.
@@ -19,9 +20,6 @@ import { useToast } from "@/components/toast";
  * server-side session and the fields are shown read-only; guests fill them
  * manually.
  */
-
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function ContactView() {
   const toast = useToast();
@@ -129,54 +127,37 @@ export default function ContactView() {
             </p>
           </div>
         ) : (
-          <>
-            <label
-              htmlFor="contact-name"
-              className="block text-sm font-medium text-neutral-700"
-            >
-              Name
-            </label>
-            <input
+          <div className="space-y-5">
+            <FloatingInput
               id="contact-name"
+              label="Name"
               type="text"
               autoComplete="name"
               required
               value={name}
               onChange={(event) => setName(event.target.value)}
-              className={inputClass}
             />
 
-            <label
-              htmlFor="contact-email"
-              className="mt-5 block text-sm font-medium text-neutral-700"
-            >
-              Email
-            </label>
-            <input
+            <FloatingInput
               id="contact-email"
+              label="Email"
               type="email"
               autoComplete="email"
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className={inputClass}
             />
-          </>
+          </div>
         )}
 
-        <label
-          htmlFor="contact-message"
-          className="mt-5 block text-sm font-medium text-neutral-700"
-        >
-          Message
-        </label>
-        <textarea
+        <FloatingTextarea
           id="contact-message"
+          label="Message"
           rows={6}
           required
           value={message}
           onChange={(event) => setMessage(event.target.value)}
-          className={inputClass}
+          containerClassName="mt-5"
         />
 
         <button

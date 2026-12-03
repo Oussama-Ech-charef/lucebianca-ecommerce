@@ -8,6 +8,7 @@ import {
   resendCustomerVerification,
   verifyCustomerEmail,
 } from "@/lib/customer-auth";
+import { FloatingInput } from "@/components/floating-field";
 
 /**
  * VerifyEmailView — the client half of /verify-email.
@@ -19,9 +20,6 @@ import {
  */
 
 type Status = "verifying" | "verified" | "error";
-
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function VerifyEmailView() {
   const searchParams = useSearchParams();
@@ -142,19 +140,14 @@ export default function VerifyEmailView() {
             <p className="text-sm text-neutral-600">
               Request a fresh link — enter the email you registered with.
             </p>
-            <label
-              htmlFor="verify-email"
-              className="mt-5 block text-sm font-medium text-neutral-700"
-            >
-              Email
-            </label>
-            <input
+            <FloatingInput
               id="verify-email"
+              label="Email"
               type="email"
               autoComplete="email"
               value={resendEmail}
               onChange={(event) => setResendEmail(event.target.value)}
-              className={inputClass}
+              containerClassName="mt-5"
             />
 
             {resendError !== null && (

@@ -143,3 +143,104 @@ body {
     animation: none;
   }
 }
+
+/* Floating-label inputs & textareas (notched top-border transition) */
+.floating-field {
+  position: relative;
+}
+
+.floating-input {
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px solid #d4d4d8; /* neutral-300 */
+  background-color: #ffffff;
+  padding: 0.72rem 0.875rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: #171717;
+  transition: border-color 180ms ease, box-shadow 180ms ease;
+}
+
+.floating-input::placeholder {
+  color: transparent;
+}
+
+.floating-input:focus {
+  outline: none;
+  border-color: #171717;
+  box-shadow: 0 0 0 1px #171717;
+}
+
+.floating-input--error {
+  border-color: #b91c1c; /* red-700 */
+}
+
+.floating-input--error:focus {
+  border-color: #b91c1c;
+  box-shadow: 0 0 0 1px #b91c1c;
+}
+
+.floating-input:disabled,
+.floating-input:read-only {
+  background-color: #fafafa;
+  color: #525252;
+}
+
+.floating-label {
+  position: absolute;
+  left: 0.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  background-color: #ffffff;
+  padding: 0 0.35rem;
+  font-size: 0.875rem;
+  line-height: 1;
+  color: #737373;
+  pointer-events: none;
+  transition: top 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    font-size 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms ease;
+  max-width: calc(100% - 1.5rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floating-label--textarea {
+  top: 0.9rem;
+  transform: translateY(0);
+}
+
+.floating-input:focus + .floating-label,
+.floating-input:not(:placeholder-shown) + .floating-label,
+.floating-input:-webkit-autofill + .floating-label,
+.floating-input[type="date"] + .floating-label {
+  top: 0;
+  transform: translateY(-50%);
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: #171717;
+}
+
+.floating-input:not(:focus):not(:placeholder-shown) + .floating-label,
+.floating-input:not(:focus)[type="date"] + .floating-label {
+  color: #525252;
+}
+
+.floating-input--error:focus + .floating-label,
+.floating-input--error:not(:placeholder-shown) + .floating-label {
+  color: #b91c1c;
+}
+
+.floating-input:disabled + .floating-label,
+.floating-input:read-only + .floating-label {
+  background: linear-gradient(to bottom, #ffffff 50%, #fafafa 50%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .floating-input,
+  .floating-label {
+    transition: none;
+  }
+}

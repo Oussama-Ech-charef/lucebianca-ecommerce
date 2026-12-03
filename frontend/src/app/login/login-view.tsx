@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import GoogleSignInButton from "@/components/google-signin-button";
+import { FloatingInput } from "@/components/floating-field";
 import PasswordInput from "@/components/password-input";
 import {
   getCustomerSession,
@@ -21,9 +22,6 @@ import {
  * credentials, 422 validation) surface verbatim. Google OAuth is offered
  * when NEXT_PUBLIC_GOOGLE_CLIENT_ID is configured.
  */
-
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function LoginView() {
   const router = useRouter();
@@ -69,36 +67,24 @@ export default function LoginView() {
         Welcome back to Luce Bianca.
       </p>
 
-      <form onSubmit={handleSubmit} className="mt-8" noValidate>
-        <label
-          htmlFor="login-email"
-          className="block text-sm font-medium text-neutral-700"
-        >
-          Email
-        </label>
-        <input
+      <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
+        <FloatingInput
           id="login-email"
+          label="Email"
           type="email"
           autoComplete="email"
           required
           value={email}
           onChange={(event) => setEmail(event.target.value)}
-          className={inputClass}
         />
 
-        <label
-          htmlFor="login-password"
-          className="mt-5 block text-sm font-medium text-neutral-700"
-        >
-          Password
-        </label>
         <PasswordInput
           id="login-password"
+          label="Password"
           autoComplete="current-password"
           required
           value={password}
           onChange={(event) => setPassword(event.target.value)}
-          className={inputClass}
         />
 
         {error !== null && (

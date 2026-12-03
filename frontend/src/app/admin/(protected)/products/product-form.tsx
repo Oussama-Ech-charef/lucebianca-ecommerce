@@ -4,6 +4,7 @@ import { useActionDialog } from "@/components/action-dialog";
 import CustomSelect from "@/components/custom-select";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
 import { useToast } from "@/components/toast";
+import { FloatingInput, FloatingTextarea } from "@/components/floating-field";
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -780,51 +781,39 @@ export default function ProductForm({ productId }: ProductFormProps) {
               </div>
               <div className="space-y-4">
                 <div>
-                  <label htmlFor="name" className={labelClass}>
-                    Product Name *
-                  </label>
-                  <input
+                  <FloatingInput
                     id="name"
+                    label="Product Name *"
                     maxLength={150}
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    className={inputClass}
-                    placeholder="e.g., Silk Embroidered Caftan"
+                    error={Boolean(errors.name)}
                     required
                   />
                   {errors.name && <p className="mt-1 text-xs text-red-600">{errors.name}</p>}
                 </div>
 
                 <div>
-                  <label htmlFor="slug" className={labelClass}>
-                    Slug <span className="font-normal text-neutral-400">(leave empty to auto-generate)</span>
-                  </label>
-                  <input
+                  <FloatingInput
                     id="slug"
+                    label="Slug (leave empty to auto-generate)"
                     maxLength={180}
                     type="text"
                     value={slug}
                     onChange={(e) => setSlug(e.target.value)}
-                    className={inputClass}
-                    placeholder="silk-embroidered-caftan"
+                    error={Boolean(errors.slug)}
                   />
                   {errors.slug && <p className="mt-1 text-xs text-red-600">{errors.slug}</p>}
                 </div>
 
-                <div>
-                  <label htmlFor="description" className={labelClass}>
-                    Description
-                  </label>
-                  <textarea
-                    id="description"
-                    rows={4}
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className={inputClass}
-                    placeholder="Describe fabric, fit, craftsmanship, and care..."
-                  />
-                </div>
+                <FloatingTextarea
+                  id="description"
+                  label="Description"
+                  rows={4}
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                />
               </div>
             </section>
 
@@ -1353,16 +1342,13 @@ export default function ProductForm({ productId }: ProductFormProps) {
               </h2>
               <div className="space-y-4">
                 <div>
-                  <label htmlFor="base_price" className={labelClass}>
-                    Base Price (MAD) *
-                  </label>
-                  <input
+                  <FloatingInput
                     id="base_price"
+                    label="Base Price (MAD) *"
                     type="text"
                     value={basePrice}
                     onChange={(e) => setBasePrice(e.target.value)}
-                    className={inputClass}
-                    placeholder="0.00"
+                    error={Boolean(errors.base_price)}
                     required
                   />
                   {errors.base_price && (
@@ -1371,16 +1357,13 @@ export default function ProductForm({ productId }: ProductFormProps) {
                 </div>
 
                 <div>
-                  <label htmlFor="sale_price" className={labelClass}>
-                    Sale Price (MAD) <span className="font-normal text-neutral-400">(optional)</span>
-                  </label>
-                  <input
+                  <FloatingInput
                     id="sale_price"
+                    label="Sale Price (MAD) (optional)"
                     type="text"
                     value={salePrice}
                     onChange={(e) => setSalePrice(e.target.value)}
-                    className={inputClass}
-                    placeholder="Must be less than base price"
+                    error={Boolean(errors.sale_price)}
                   />
                   {errors.sale_price && (
                     <p className="mt-1 text-xs text-red-600">{errors.sale_price}</p>
@@ -1399,19 +1382,17 @@ export default function ProductForm({ productId }: ProductFormProps) {
               </h2>
               <div className="space-y-4">
                 <div>
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="meta_title" className={labelClass}>
-                      Meta Title *
-                    </label>
+                  <div className="mb-1 flex justify-end">
                     <span className="text-[11px] text-neutral-400">{metaTitle.length}/160</span>
                   </div>
-                  <input
+                  <FloatingInput
                     id="meta_title"
+                    label="Meta Title *"
                     maxLength={160}
                     type="text"
                     value={metaTitle}
                     onChange={(e) => setMetaTitle(e.target.value)}
-                    className={inputClass}
+                    error={Boolean(errors.meta_title)}
                     required
                   />
                   {errors.meta_title && (
@@ -1420,19 +1401,17 @@ export default function ProductForm({ productId }: ProductFormProps) {
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between">
-                    <label htmlFor="meta_description" className={labelClass}>
-                      Meta Description *
-                    </label>
+                  <div className="mb-1 flex justify-end">
                     <span className="text-[11px] text-neutral-400">{metaDescription.length}/320</span>
                   </div>
-                  <textarea
+                  <FloatingTextarea
                     id="meta_description"
+                    label="Meta Description *"
                     maxLength={320}
                     rows={3}
                     value={metaDescription}
                     onChange={(e) => setMetaDescription(e.target.value)}
-                    className={inputClass}
+                    error={Boolean(errors.meta_description)}
                     required
                   />
                   {errors.meta_description && (

@@ -22,6 +22,7 @@ import type { CheckoutQuote, OrderDetail, OrderPlacementPayload } from "@/lib/ty
 import type { CustomerUser } from "@/lib/types";
 import { buildWhatsAppLink, normalizeWhatsAppNumber } from "@/lib/whatsapp";
 import { readCityRates } from "@/lib/shipping-cities";
+import { FloatingInput, FloatingTextarea } from "@/components/floating-field";
 
 type PaymentMethod = "cod" | "whatsapp" | "card";
 
@@ -657,71 +658,56 @@ export default function CheckoutForm() {
           <fieldset disabled={submitting || recovering} className="space-y-8">
           <div className="space-y-4">
             <div>
-              <label htmlFor="checkout-name" className="text-sm text-neutral-700">
-                Full name
-              </label>
-              <input
+              <FloatingInput
                 id="checkout-name"
+                label="Full name"
                 type="text"
                 autoComplete="name"
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="e.g. Yasmine Alaoui"
-                className={errors.name ? errorClass : inputClass}
+                error={Boolean(errors.name)}
               />
               {errors.name && (
                 <p className="mt-1 text-xs text-red-700">{errors.name}</p>
               )}
             </div>
             <div>
-              <label htmlFor="checkout-phone" className="text-sm text-neutral-700">
-                Phone
-              </label>
-              <input
+              <FloatingInput
                 id="checkout-phone"
+                label="Phone"
                 type="tel"
                 autoComplete="tel"
                 value={phone}
                 onChange={(event) => setPhone(event.target.value)}
-                placeholder="e.g. 06 12 34 56 78"
-                className={errors.phone ? errorClass : inputClass}
+                error={Boolean(errors.phone)}
               />
               {errors.phone && (
                 <p className="mt-1 text-xs text-red-700">{errors.phone}</p>
               )}
             </div>
             <div>
-              <label htmlFor="checkout-email" className="text-sm text-neutral-700">
-                Email
-              </label>
-              <input
+              <FloatingInput
                 id="checkout-email"
+                label="Email"
                 type="email"
                 autoComplete="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder="e.g. yasmine@example.com"
-                className={errors.email ? errorClass : inputClass}
+                error={Boolean(errors.email)}
               />
               {errors.email ? (
                 <p className="mt-1 text-xs text-red-700">{errors.email}</p>
               ) : null}
             </div>
             <div>
-              <label
-                htmlFor="checkout-address"
-                className="text-sm text-neutral-700"
-              >
-                Shipping address
-              </label>
-              <textarea
+              <FloatingTextarea
                 id="checkout-address"
+                label="Shipping address"
                 autoComplete="street-address"
                 value={address}
                 onChange={(event) => setAddress(event.target.value)}
-                placeholder="Street, number, city…"
                 rows={3}
-                className={errors.address ? errorClass : inputClass}
+                error={Boolean(errors.address)}
               />
               {errors.address && (
                 <p className="mt-1 text-xs text-red-700">{errors.address}</p>
@@ -748,18 +734,15 @@ export default function CheckoutForm() {
                   <p className="mt-1 text-xs text-red-700">{errors.city}</p>
                 )}
               </div>
-              <div>
-                <label htmlFor="checkout-postal" className="text-sm text-neutral-700">
-                  Postal code
-                </label>
-                <input
+              <div className="pt-5">
+                <FloatingInput
                   id="checkout-postal"
+                  label="Postal code"
                   type="text"
                   autoComplete="postal-code"
                   value={postalCode}
                   onChange={(event) => setPostalCode(event.target.value)}
-                  placeholder="e.g. 20000"
-                  className={errors.postalCode ? errorClass : inputClass}
+                  error={Boolean(errors.postalCode)}
                 />
                 {errors.postalCode && (
                   <p className="mt-1 text-xs text-red-700">{errors.postalCode}</p>
@@ -989,9 +972,6 @@ export default function CheckoutForm() {
           </ul>
 
           <div className="mt-5 border-t border-neutral-200 pt-4">
-            <label htmlFor="checkout-coupon" className="text-sm font-medium text-neutral-700">
-              Coupon code
-            </label>
             {couponPreview ? (
               <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-800">
                 <span className="min-w-0">
@@ -1013,8 +993,9 @@ export default function CheckoutForm() {
               </div>
             ) : (
               <div className="mt-2 flex gap-2">
-                <input
+                <FloatingInput
                   id="checkout-coupon"
+                  label="Coupon code"
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
@@ -1030,8 +1011,8 @@ export default function CheckoutForm() {
                       void handleApplyCoupon();
                     }
                   }}
-                  placeholder="e.g. WELCOME10"
-                  className="block w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 uppercase placeholder:normal-case placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
+                  containerClassName="w-full"
+                  className="uppercase"
                 />
                 <button
                   type="button"

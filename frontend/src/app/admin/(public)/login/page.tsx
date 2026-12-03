@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
 
 import PasswordInput from "@/components/password-input";
+import { FloatingInput } from "@/components/floating-field";
 
 import {
 
@@ -94,41 +95,23 @@ export default function AdminLoginPage() {
             </p>
           </div>
 
-          <div className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-email"
-                className="block text-sm font-medium text-neutral-700"
-              >
-                Email
-              </label>
-              <input
-                id="admin-email"
-                type="email"
-                autoComplete="email"
-                placeholder="admin@lucebianca.com"
-                value={email}
-                onChange={(event) => setEmail(event.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition-colors focus:border-neutral-900 focus:ring-2 focus:ring-neutral-900/10"
-              />
-            </div>
+          <div className="space-y-5">
+            <FloatingInput
+              id="admin-email"
+              label="Email"
+              type="email"
+              autoComplete="email"
+              value={email}
+              onChange={(event) => setEmail(event.target.value)}
+            />
 
-            <div>
-              <label
-                htmlFor="admin-password"
-                className="block text-sm font-medium text-neutral-700"
-              >
-                Password
-              </label>
-              <PasswordInput
-                id="admin-password"
-                autoComplete="current-password"
-                placeholder="Enter your password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                className="mt-1.5 w-full rounded-lg border border-neutral-200 bg-white px-3.5 py-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 outline-none transition-colors focus:border-neutral-900 focus:ring-2 focus:ring-neutral-900/10"
-              />
-            </div>
+            <PasswordInput
+              id="admin-password"
+              label="Password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
           </div>
 
           {error !== null && (

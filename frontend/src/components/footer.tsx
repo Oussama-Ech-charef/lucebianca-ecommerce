@@ -142,11 +142,9 @@ export default function Footer() {
             </div>
           </nav>
 
-          {/* Newsletter card */}
-          <div className="lg:col-span-4">
-            <div className="rounded-2xl border border-neutral-200 bg-neutral-50/70 p-5 text-center md:text-left">
-              <NewsletterForm />
-            </div>
+          {/* Newsletter */}
+          <div className="text-center md:text-left lg:col-span-4">
+            <NewsletterForm />
           </div>
         </div>
 

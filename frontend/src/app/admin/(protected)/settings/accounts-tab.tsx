@@ -4,6 +4,7 @@ import { useActionDialog } from "@/components/action-dialog";
 import PasswordInput from "@/components/password-input";
 import { useBulkDelete, BulkToolbar, BulkCheckbox } from "@/components/bulk-delete";
 import { useToast } from "@/components/toast";
+import { FloatingInput } from "@/components/floating-field";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
@@ -238,10 +239,6 @@ export default function AccountsTab() {
     }
   }
 
-  const inputClass =
-    "mt-1 block w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
-  const labelClass = "block text-sm font-medium text-neutral-700";
-
   return (
     <div className="space-y-6">
       <div>
@@ -340,58 +337,42 @@ export default function AccountsTab() {
           {editingId ? "Edit account" : "Add an account"}
         </h3>
 
-        <div>
-          <label htmlFor="account-name" className={labelClass}>
-            Name
-          </label>
-          <input
-            id="account-name"
-            type="text"
-            autoComplete="name"
-            maxLength={100}
-            value={form.name}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, name: event.target.value }))
-            }
-            className={inputClass}
-          />
-        </div>
+        <FloatingInput
+          id="account-name"
+          label="Name"
+          type="text"
+          autoComplete="name"
+          maxLength={100}
+          value={form.name}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, name: event.target.value }))
+          }
+        />
 
-        <div>
-          <label htmlFor="account-email" className={labelClass}>
-            Email
-          </label>
-          <input
-            id="account-email"
-            type="email"
-            autoComplete="email"
-            maxLength={150}
-            value={form.email}
-            onChange={(event) =>
-              setForm((current) => ({ ...current, email: event.target.value }))
-            }
-            className={inputClass}
-          />
-        </div>
+        <FloatingInput
+          id="account-email"
+          label="Email"
+          type="email"
+          autoComplete="email"
+          maxLength={150}
+          value={form.email}
+          onChange={(event) =>
+            setForm((current) => ({ ...current, email: event.target.value }))
+          }
+        />
 
-        <div>
-          <label htmlFor="account-password" className={labelClass}>
-            {editingId ? "New password (optional)" : "Password"}
-          </label>
-          <PasswordInput
-            id="account-password"
-            autoComplete="new-password"
-            value={form.password}
-            onChange={(event) =>
-              setForm((current) => ({
-                ...current,
-                password: event.target.value,
-              }))
-            }
-            placeholder={editingId ? "Leave blank to keep unchanged" : "At least 8 characters"}
-            className={inputClass}
-          />
-        </div>
+        <PasswordInput
+          id="account-password"
+          label={editingId ? "New password (optional)" : "Password"}
+          autoComplete="new-password"
+          value={form.password}
+          onChange={(event) =>
+            setForm((current) => ({
+              ...current,
+              password: event.target.value,
+            }))
+          }
+        />
 
         <div className="flex items-center gap-2 border-t border-neutral-200 pt-4">
           <button

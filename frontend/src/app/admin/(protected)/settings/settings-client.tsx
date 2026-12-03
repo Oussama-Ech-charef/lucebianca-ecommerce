@@ -14,6 +14,7 @@ import { readSizeGuide, type SizeGuideRow } from "@/lib/size-guide";
 import CityRatesEditor from "./city-rates-editor";
 import { readCityRates, type CityRate } from "@/lib/shipping-cities";
 import { useToast } from "@/components/toast";
+import { FloatingInput, FloatingTextarea } from "@/components/floating-field";
 
 type Settings = Record<string, string>;
 export type SettingsTab =
@@ -137,10 +138,6 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
     );
   }
 
-  const inputClass =
-    "w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
-  const labelClass = "mb-1.5 block text-sm font-medium text-neutral-700";
-
   return (
     <div className="p-6">
       <h1 className="mb-6 text-2xl font-semibold">Settings</h1>
@@ -214,57 +211,41 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
         {activeTab === "store" && (
           <>
             <h2 className="text-lg font-medium">Store Information</h2>
-            <div>
-              <label htmlFor="admin-store-name" className={labelClass}>Store Name</label>
-              <input
-                id="admin-store-name"
-                type="text"
-                value={settings.store_name || ""}
-                onChange={(e) => updateSetting("store_name", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="admin-store-email" className={labelClass}>Store Email</label>
-              <input
-                id="admin-store-email"
-                type="email"
-                value={settings.store_email || ""}
-                onChange={(e) => updateSetting("store_email", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="admin-store-phone" className={labelClass}>Store Phone</label>
-              <input
-                id="admin-store-phone"
-                type="text"
-                value={settings.store_phone || ""}
-                onChange={(e) => updateSetting("store_phone", e.target.value)}
-                className={inputClass}
-              />
-            </div>
-            <div>
-              <label htmlFor="admin-whatsapp" className={labelClass}>WhatsApp Number</label>
-              <input
-                id="admin-whatsapp"
-                type="text"
-                value={settings.whatsapp_number || ""}
-                onChange={(e) => updateSetting("whatsapp_number", e.target.value)}
-                className={inputClass}
-                placeholder="212612345678"
-              />
-            </div>
-            <div>
-              <label htmlFor="admin-store-address" className={labelClass}>Store Address</label>
-              <textarea
-                id="admin-store-address"
-                rows={3}
-                value={settings.store_address || ""}
-                onChange={(e) => updateSetting("store_address", e.target.value)}
-                className={inputClass}
-              />
-            </div>
+            <FloatingInput
+              id="admin-store-name"
+              label="Store Name"
+              type="text"
+              value={settings.store_name || ""}
+              onChange={(e) => updateSetting("store_name", e.target.value)}
+            />
+            <FloatingInput
+              id="admin-store-email"
+              label="Store Email"
+              type="email"
+              value={settings.store_email || ""}
+              onChange={(e) => updateSetting("store_email", e.target.value)}
+            />
+            <FloatingInput
+              id="admin-store-phone"
+              label="Store Phone"
+              type="text"
+              value={settings.store_phone || ""}
+              onChange={(e) => updateSetting("store_phone", e.target.value)}
+            />
+            <FloatingInput
+              id="admin-whatsapp"
+              label="WhatsApp Number"
+              type="text"
+              value={settings.whatsapp_number || ""}
+              onChange={(e) => updateSetting("whatsapp_number", e.target.value)}
+            />
+            <FloatingTextarea
+              id="admin-store-address"
+              label="Store Address"
+              rows={3}
+              value={settings.store_address || ""}
+              onChange={(e) => updateSetting("store_address", e.target.value)}
+            />
           </>
         )}
 
@@ -275,15 +256,13 @@ export default function SettingsClient({ urlTab }: { urlTab?: SettingsTab }) {
               setCityRates(rows); updateSetting("shipping_cities", JSON.stringify(rows));
             }} />
             <div>
-              <label htmlFor="admin-free-shipping-threshold" className={labelClass}>Free Shipping Threshold (MAD)</label>
-              <input
+              <FloatingInput
                 id="admin-free-shipping-threshold"
+                label="Free Shipping Threshold (MAD)"
                 aria-describedby="admin-free-shipping-threshold-hint"
                 type="text"
                 value={settings.free_shipping_threshold || ""}
                 onChange={(e) => updateSetting("free_shipping_threshold", e.target.value)}
-                className={inputClass}
-                placeholder="500.00"
               />
               <p id="admin-free-shipping-threshold-hint" className="mt-1 text-xs text-neutral-600">
                 Orders at or above this merchandise subtotal get free shipping before discounts

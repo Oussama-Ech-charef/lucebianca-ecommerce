@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { ApiError } from "@/lib/api";
 import { subscribeToNewsletter } from "@/lib/storefront";
 import { useToast } from "@/components/toast";
+import { FloatingInput } from "@/components/floating-field";
 
 /**
  * Newsletter signup for the footer — POST /api/newsletter/subscribe via the
@@ -79,21 +80,19 @@ export default function NewsletterForm() {
       </p>
 
       <form onSubmit={handleSubmit} noValidate className="mt-4">
-        <label htmlFor="newsletter-email" className="sr-only">
-          Email address
-        </label>
         <div className="flex flex-col gap-3 sm:flex-row">
-          <input
+          <FloatingInput
             id="newsletter-email"
+            label="Email address"
             name="email"
             type="email"
             autoComplete="email"
-            placeholder="you@example.com"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             disabled={submitting}
+            error={hasError}
             aria-invalid={hasError}
-            className="w-full min-h-10 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1 disabled:bg-neutral-50"
+            containerClassName="w-full"
           />
           <button
             type="submit"

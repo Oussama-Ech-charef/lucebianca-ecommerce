@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import CustomSelect from "@/components/custom-select";
+import { FloatingInput } from "@/components/floating-field";
 import type { Category } from "@/lib/types";
 
 export type CurrentFilters = {
@@ -59,21 +60,16 @@ export default function FilterPanel({
     navigate({});
   }
 
-  const labelInput =
-    "mt-1 block w-full rounded-md border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:border-neutral-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
-
   return (
     <div className="flex flex-wrap items-end gap-3 rounded-xl border border-neutral-200 bg-white p-4">
-      <label className="block min-w-[14rem] flex-1 text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Search
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
-          placeholder="Search the collection"
-          className={labelInput}
-        />
-      </label>
+      <FloatingInput
+        id="shop-filter-search"
+        label="Search"
+        type="search"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        containerClassName="min-w-[14rem] flex-1"
+      />
 
       <div className="block min-w-[11rem] text-xs font-medium uppercase tracking-wide text-neutral-500">
         <span className="mb-1 block">Category</span>
@@ -93,53 +89,45 @@ export default function FilterPanel({
         />
       </div>
 
-      <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Size
-        <input
-          type="text"
-          value={size}
-          onChange={(event) => setSize(event.target.value)}
-          placeholder="e.g. M"
-          className={labelInput}
-        />
-      </label>
+      <FloatingInput
+        id="shop-filter-size"
+        label="Size"
+        type="text"
+        value={size}
+        onChange={(event) => setSize(event.target.value)}
+        containerClassName="w-28"
+      />
 
-      <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Color
-        <input
-          type="text"
-          value={color}
-          onChange={(event) => setColor(event.target.value)}
-          placeholder="e.g. Black"
-          className={labelInput}
-        />
-      </label>
+      <FloatingInput
+        id="shop-filter-color"
+        label="Color"
+        type="text"
+        value={color}
+        onChange={(event) => setColor(event.target.value)}
+        containerClassName="w-32"
+      />
 
-      <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Min price
-        <input
-          type="number"
-          min="0"
-          step="0.01"
-          value={minPrice}
-          onChange={(event) => setMinPrice(event.target.value)}
-          placeholder="0.00"
-          className={labelInput}
-        />
-      </label>
+      <FloatingInput
+        id="shop-filter-min-price"
+        label="Min price"
+        type="number"
+        min="0"
+        step="0.01"
+        value={minPrice}
+        onChange={(event) => setMinPrice(event.target.value)}
+        containerClassName="w-28"
+      />
 
-      <label className="block text-xs font-medium uppercase tracking-wide text-neutral-500">
-        Max price
-        <input
-          type="number"
-          min="0"
-          step="0.01"
-          value={maxPrice}
-          onChange={(event) => setMaxPrice(event.target.value)}
-          placeholder="999.00"
-          className={labelInput}
-        />
-      </label>
+      <FloatingInput
+        id="shop-filter-max-price"
+        label="Max price"
+        type="number"
+        min="0"
+        step="0.01"
+        value={maxPrice}
+        onChange={(event) => setMaxPrice(event.target.value)}
+        containerClassName="w-28"
+      />
 
       <div className="flex gap-2">
         <button

@@ -3,6 +3,7 @@
 import { useActionDialog } from "@/components/action-dialog";
 import { useBulkDelete, BulkToolbar, BulkCheckbox, BulkSelectAll } from "@/components/bulk-delete";
 import { useToast } from "@/components/toast";
+import { FloatingInput } from "@/components/floating-field";
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -453,8 +454,6 @@ export default function CategoriesClient() {
     // initial loading state for categories tab
   }
 
-  const inputClass =
-    "w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
   const categoryBulk = useBulkDelete({ label: "categories", path: "/api/admin/categories",
     items: categories.map((category) => ({ id: category.id, label: category.name })),
     warning: "Products in deleted categories will be uncategorized.",
@@ -526,27 +525,21 @@ export default function CategoriesClient() {
                 {editId ? "Edit Category" : "New Category"}
               </h3>
               <form onSubmit={handleSubmit} className="space-y-4">
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium">Name *</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    className={inputClass}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-sm font-medium">
-                    Slug (leave empty to auto-generate)
-                  </label>
-                  <input
-                    type="text"
-                    value={slug}
-                    onChange={(e) => setSlug(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
+                <FloatingInput
+                  id="category-name"
+                  label="Name *"
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  required
+                />
+                <FloatingInput
+                  id="category-slug"
+                  label="Slug (leave empty to auto-generate)"
+                  type="text"
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                />
                 <div className="flex gap-2">
                   <button
                     type="submit"
@@ -667,13 +660,14 @@ export default function CategoriesClient() {
           <p className="mt-1 text-sm text-neutral-500">Manage available sizes for product variants (e.g., S, M, L, XL).</p>
 
           <form onSubmit={handleCreateSize} className="mt-4 flex gap-2">
-            <input
+            <FloatingInput
+              id="new-size-name"
+              label="New size (e.g., M)"
               type="text"
               value={sizeName}
               onChange={(e) => setSizeName(e.target.value)}
-              placeholder="New size (e.g., M)"
-              className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
               maxLength={50}
+              containerClassName="flex-1"
             />
             <button
               type="submit"
@@ -752,13 +746,14 @@ export default function CategoriesClient() {
           <p className="mt-1 text-sm text-neutral-500">Manage available colors for product variants (e.g., Black, White, Navy).</p>
 
           <form onSubmit={handleCreateColor} className="mt-4 flex gap-2">
-            <input
+            <FloatingInput
+              id="new-color-name"
+              label="New color (e.g., Black)"
               type="text"
               value={colorName}
               onChange={(e) => setColorName(e.target.value)}
-              placeholder="New color (e.g., Black)"
-              className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
               maxLength={50}
+              containerClassName="flex-1"
             />
             <button
               type="submit"

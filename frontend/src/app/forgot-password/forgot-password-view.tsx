@@ -3,11 +3,9 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
+import { FloatingInput } from "@/components/floating-field";
 import { ApiError } from "@/lib/api";
 import { requestPasswordReset } from "@/lib/customer-auth";
-
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-neutral-300 px-3 py-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1";
 
 export default function ForgotPasswordView() {
   const [email, setEmail] = useState("");
@@ -42,21 +40,15 @@ export default function ForgotPasswordView() {
         is on its way.
       </p>
       <form onSubmit={handleSubmit} noValidate className="mt-8 space-y-4">
-        <div>
-          <label htmlFor="forgot-email" className="text-sm text-neutral-700">
-            Email
-          </label>
-          <input
-            id="forgot-email"
-            type="email"
-            autoComplete="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            className={inputClass}
-          />
-        </div>
+        <FloatingInput
+          id="forgot-email"
+          label="Email"
+          type="email"
+          autoComplete="email"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
         {error ? (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
             {error}
