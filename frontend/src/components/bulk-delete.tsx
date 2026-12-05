@@ -13,6 +13,7 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
   const toast = useToast();
   const [selection, setSelection] = useState<{ scope: string; ids: number[] }>({ scope, ids: [] });
   const [busy, setBusy] = useState(false);
+  const [summary, setSummary] = useState<string | null>(null);
   const active = useRef(true);
   const processing = useRef(false);
   const latest = useRef({ items, scope });
@@ -24,6 +25,7 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
       previousScope.current = scope;
       // Selection must never reappear after switching pages or filters.
       setSelection({ scope, ids: [] });
+      setSummary(null);
     }
   }, [scope]);
 
@@ -40,17 +42,25 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
   async function removeSelected() {
     if (processing.current || selected.length === 0) return;
     const session = getAdminSession();
-    if (!session) { toast.error("Please sign in again before deleting."); return; }
+    if (!session) {
+      const msg = "Please sign in again before deleting.";
+      setSummary(msg);
+      toast.error(msg);
+      return;
+    }
     const chosen = selected.map((item) => ({ ...item }));
     const names = chosen.map((item) => `• ${item.label}`).join("\n");
     if (!(await confirmAction(`Delete ${chosen.length} selected ${label}? This cannot be undone.${warning ? `\n${warning}` : ""}\n\n${names}`))) return;
     if (!active.current || processing.current) return;
     if (getAdminSession()?.token !== session.token || latest.current.scope !== scope || chosen.some((item) => !latest.current.items.some((current) => current.id === item.id && current.label === item.label))) {
-      toast.error("The session or list changed. Review your selection and try again.");
+      const msg = "The session or list changed. Review your selection and try again.";
+      setSummary(msg);
+      toast.error(msg);
       return;
     }
     processing.current = true;
     setBusy(true);
+    setSummary(null);
     try {
       const result = await runBulkDelete(chosen,
         (id, signal) => adminRequest(`${path}/${id}`, session, { method: "DELETE", signal,
@@ -65,6 +75,7 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
         result.blocked.length ? `Could not delete: ${result.blocked.map((item) => item.label).join(", ")}. These items are in use or protected.` : "",
         result.pending.length ? `Not confirmed: ${result.pending.map((item) => item.label).join(", ")}. ${result.reason ?? ""}` : "",
       ].filter(Boolean).join(" ");
+      setSummary(summaryText);
       if (result.blocked.length > 0 || result.pending.length > 0) {
         toast.error(summaryText);
       } else {
@@ -76,7 +87,7 @@ export function useBulkDelete({ items, label, path, scope = "all", warning, onFi
       if (active.current) setBusy(false);
     }
   }
-  return { items, label, ids, selected, allSelected, busy, toggle, toggleAll, removeSelected };
+  return { items, label, ids, selected, allSelected, busy, summary, toggle, toggleAll, removeSelected };
 }
 
 export type BulkSelection = ReturnType<typeof useBulkDelete>;

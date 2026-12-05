@@ -25,6 +25,7 @@ function createFixture(request) {
     "@/lib/admin": { adminRequest: request, getAdminSession: () => ({ token: "fixture" }), clearAdminSession: () => { cleared = true; } },
     "@/components/action-dialog": { useActionDialog: () => ({ confirmAction: async () => true }) },
     "@/components/bulk-delete": { useBulkDelete: () => ({}), BulkToolbar: () => null, BulkCheckbox: BulkCheckboxStub, BulkSelectAll: () => null },
+    "@/components/toast": { useToast: () => ({ show() {}, success() {}, error() {}, info() {} }) },
     "@/lib/use-modal-dialog": { useModalDialog() {} }, "@/lib/config": { API_URL: "http://fixture.test" },
   };
   const testModule = { exports: {} };

@@ -24,6 +24,11 @@ const dependencies = {
     api: async (path) => { requests++; requestedPath = path; if (failPage) throw new Error("synthetic outage"); return { data: [extraReview], meta: { next_cursor: null } }; } },
   "@/lib/customer-auth": { useCustomerSession: () => session },
   "@/lib/customer-request": { customerRequest: async (path) => { requests++; requestedPath = path; return { data: { id: 9 } }; } },
+  "@/components/toast": { useToast: () => ({ show() {}, success() {}, error() {}, info() {} }) },
+  "@/components/floating-field": {
+    FloatingInput: (props) => element("input", props),
+    FloatingTextarea: (props) => element("textarea", props),
+  },
 };
 const module = { exports: {} };
 vm.runInNewContext(compiled, {

@@ -50,6 +50,7 @@ const react = {
 const dependencies = {
   react, "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "fragment" },
   "@/components/action-dialog": { useActionDialog: () => ({ confirmAction: async (message) => { confirmation = message; return confirmResult === "wait" ? new Promise((resolve) => { releaseConfirmation = resolve; }) : confirmResult; } }) },
+  "@/components/toast": { useToast: () => ({ show() {}, success() {}, error() {}, info() {} }) },
   "@/lib/admin": { getAdminSession: () => ({ token: sessionToken }),
     adminRequest: async (path) => { selectedRequest.push(path); return { ok: true, status: 204 }; } },
   "@/lib/bulk-delete": { runBulkDelete },

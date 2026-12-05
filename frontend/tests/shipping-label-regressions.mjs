@@ -16,7 +16,7 @@ const compiled = ts.transpileModule(source, {
 }).outputText;
 const module = { exports: {} };
 let stateIndex = 0;
-const state = [{ free_shipping_threshold: "500" }, false, false, null, false, [], [{ city: "Test city", cost: "30" }], "shipping"];
+const state = [{ free_shipping_threshold: "500" }, false, false, null, [], [{ city: "Test city", cost: "30" }], "shipping"];
 const editorSource = readFileSync(new URL("../src/app/admin/(protected)/settings/city-rates-editor.tsx", import.meta.url), "utf8");
 const editorModule = { exports: {} };
 vm.runInNewContext(ts.transpileModule(editorSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
@@ -31,6 +31,23 @@ const dependencies = {
   "@/lib/size-guide": {},
   "./city-rates-editor": editorModule.exports,
   "@/lib/shipping-cities": {},
+  "@/components/toast": { useToast: () => ({ show() {}, success() {}, error() {}, info() {} }) },
+  "@/components/floating-field": {
+    FloatingInput: ({ id, label, containerClassName: _c, labelClassName: _l, error: _e, ...rest }) =>
+      React.createElement(
+        "div",
+        null,
+        React.createElement("input", { id, ...rest }),
+        React.createElement("label", { htmlFor: id }, label),
+      ),
+    FloatingTextarea: ({ id, label, containerClassName: _c, labelClassName: _l, error: _e, ...rest }) =>
+      React.createElement(
+        "div",
+        null,
+        React.createElement("textarea", { id, ...rest }),
+        React.createElement("label", { htmlFor: id }, label),
+      ),
+  },
 };
 vm.runInNewContext(compiled, {
   module,
