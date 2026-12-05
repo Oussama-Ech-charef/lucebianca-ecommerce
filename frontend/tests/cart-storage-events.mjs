@@ -82,6 +82,7 @@ try {
       window.cartLockEntered = true;
       await new Promise((resolve) => setTimeout(resolve, 150));
       window.cartFixture.commit([...current, { variant_id: 11, product_id: 1, product_slug: "first", product_name: "First", quantity: 1, unit_price: 10, stock_quantity: 10 }]);
+      await new Promise((resolve) => setTimeout(resolve, 25));
     });
   });
   await within("first lock acquisition", first.waitForFunction(() => window.cartLockEntered === true));
