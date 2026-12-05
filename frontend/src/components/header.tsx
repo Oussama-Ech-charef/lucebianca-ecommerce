@@ -23,6 +23,24 @@ const NAV_LINKS = [
 
 type OverlayKey = "mobile" | "search" | "cart";
 
+function usePresence(open: boolean, exitMs = 200) {
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [exiting, setExiting] = useState(false);
+
+  if (open !== prevOpen) {
+    setPrevOpen(open);
+    setExiting(!open);
+  }
+
+  useEffect(() => {
+    if (!exiting) return;
+    const timer = setTimeout(() => setExiting(false), exitMs);
+    return () => clearTimeout(timer);
+  }, [exiting, exitMs]);
+
+  return { rendered: open || exiting, exiting };
+}
+
 export default function Header() {
   const pathname = usePathname();
   const router = useRouter();
@@ -67,6 +85,9 @@ export default function Header() {
     dialogRef: cartDialogRef,
   });
   const searchOpen = isOpen("search");
+  const searchPresence = usePresence(searchOpen, 200);
+  const mobilePresence = usePresence(isOpen("mobile"), 220);
+  const cartPresence = usePresence(isOpen("cart"), 220);
 
   function setOpen(key: OverlayKey, value: boolean) {
     if (typeof document !== "undefined" && value) {
@@ -322,12 +343,28 @@ export default function Header() {
           </div>
         </div>
 
-        {isOpen("search") ? (
-          <div className="border-t border-neutral-200 bg-white">
-            <div className="mx-auto max-w-3xl px-4 py-4 sm:px-6">
+      </header>
+
+      {searchPresence.rendered ? (
+        <div className="fixed inset-0 z-[58]">
+          <button
+            type="button"
+            aria-label="Close search"
+            aria-hidden="true"
+            tabIndex={-1}
+            onClick={() => setOpen("search", false)}
+            className={`${searchPresence.exiting ? "cart-backdrop-exit" : "cart-backdrop-enter"} absolute inset-0 bg-black/35 backdrop-blur-[2px]`}
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Search store"
+            className={`${searchPresence.exiting ? "search-panel-exit" : "search-panel-enter"} relative border-b border-neutral-200 bg-white shadow-2xl`}
+          >
+            <div className="mx-auto max-w-3xl px-4 py-6 sm:px-6">
               <form onSubmit={submitSearch} role="search">
-                <div className="flex items-center gap-3 border-b-2 border-neutral-900 pb-2">
-                  <SearchIcon className="h-5 w-5 text-neutral-400" />
+                <div className="flex items-center gap-3 rounded-xl border border-neutral-200 bg-neutral-50/70 px-4 py-3 transition-colors focus-within:border-neutral-900 focus-within:bg-white">
+                  <SearchIcon className="h-5 w-5 shrink-0 text-neutral-400" />
                   <input
                     autoFocus
                     type="search"
@@ -336,39 +373,39 @@ export default function Header() {
                     placeholder="Search Luce Bianca…"
                     aria-label="Search Luce Bianca"
                     aria-controls="header-search-results"
-                    className="w-full bg-transparent text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-1"
+                    className="w-full bg-transparent text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none"
                   />
                   <button
                     type="button"
                     aria-label="Close search"
                     onClick={() => setOpen("search", false)}
-                    className="text-neutral-500 transition-colors hover:text-neutral-900"
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
                   >
                     <CloseIcon />
                   </button>
                 </div>
               </form>
 
-              <div id="header-search-results" aria-live="polite">
+              <div id="header-search-results" aria-live="polite" className="max-h-[60vh] overflow-y-auto">
                 {query.trim().length === 0 ? (
-                  <p className="mt-2 text-xs text-neutral-500">
+                  <p className="mt-3 text-xs text-neutral-500">
                     Search by product name, description or category.
                   </p>
                 ) : query.trim().length < 2 ? (
-                  <p className="mt-2 text-xs text-neutral-500">
+                  <p className="mt-3 text-xs text-neutral-500">
                     Keep typing to see results.
                   </p>
                 ) : searchLoading ? (
-                  <p className="mt-2 text-xs text-neutral-500">Searching…</p>
+                  <p className="mt-3 text-xs text-neutral-500">Searching…</p>
                 ) : searchError ? (
-                  <p className="mt-2 text-xs text-red-700">{searchError}</p>
+                  <p className="mt-3 text-xs text-red-700">{searchError}</p>
                 ) : searchResults.length === 0 ? (
-                  <p className="mt-2 text-xs text-neutral-500">
+                  <p className="mt-3 text-xs text-neutral-500">
                     No products found for “{query.trim()}”.
                   </p>
                 ) : (
                   <>
-                    <ul className="mt-3 divide-y divide-neutral-100">
+                    <ul className="mt-4 divide-y divide-neutral-100">
                       {searchResults.map((product) => {
                         const sale = product.sale_price;
                         const hasSale =
@@ -382,7 +419,7 @@ export default function Header() {
                             <Link
                               href={`/product/${product.slug}`}
                               onClick={() => closeAll()}
-                              className="flex items-center gap-3 py-3 transition-colors hover:bg-neutral-50"
+                              className="flex items-center gap-3.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-neutral-50"
                             >
                               {image ? (
                                 <ProductThumbnail
@@ -415,7 +452,7 @@ export default function Header() {
                     <Link
                       href={`/shop?search=${encodeURIComponent(query.trim())}`}
                       onClick={() => closeAll()}
-                      className="mt-2 inline-block text-xs font-medium text-neutral-900 underline underline-offset-4"
+                      className="mt-4 inline-flex items-center rounded-lg bg-neutral-900 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800"
                     >
                       View all results
                     </Link>
@@ -424,10 +461,10 @@ export default function Header() {
               </div>
             </div>
           </div>
-        ) : null}
-      </header>
+        </div>
+      ) : null}
 
-      {isOpen("mobile") ? (
+      {mobilePresence.rendered ? (
         <div
           ref={mobileContainerRef}
           className="fixed inset-0 z-[60] md:hidden"
@@ -438,7 +475,7 @@ export default function Header() {
             aria-hidden="true"
             tabIndex={-1}
             onClick={() => setOpen("mobile", false)}
-            className="absolute inset-0 bg-black/40"
+            className={`${mobilePresence.exiting ? "cart-backdrop-exit" : "cart-backdrop-enter"} absolute inset-0 bg-black/45 backdrop-blur-[2px]`}
           />
           <nav
             ref={mobileDialogRef}
@@ -446,59 +483,69 @@ export default function Header() {
             role="dialog"
             aria-modal="true"
             tabIndex={-1}
-            className="absolute bottom-0 right-0 top-0 flex w-72 max-w-[80%] flex-col bg-white p-6 shadow-xl"
+            className={`${mobilePresence.exiting ? "cart-drawer-exit" : "cart-drawer-enter"} absolute bottom-0 right-0 top-0 flex w-80 max-w-[85%] flex-col border-l border-neutral-200 bg-white p-6 shadow-2xl`}
           >
-            <div className="flex items-center justify-between">
-              <span className="font-serif text-lg">Menu</span>
+            <div className="flex items-center justify-between border-b border-neutral-200 pb-4">
+              <div className="flex flex-col">
+                <span className="font-serif text-lg tracking-tight text-neutral-900">
+                  Luce Bianca
+                </span>
+                <span className="text-[10px] uppercase tracking-[0.25em] text-neutral-400">
+                  Menu
+                </span>
+              </div>
               <button
                 type="button"
                 aria-label="Close menu"
                 onClick={() => setOpen("mobile", false)}
-                className="rounded-[4px] p-1 text-neutral-700"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900"
               >
                 <CloseIcon />
               </button>
             </div>
-            <div className="mt-8 flex flex-col gap-6">
+            <div className="mt-6 flex flex-col divide-y divide-neutral-100">
               {NAV_LINKS.map((link) => {
                 const active = isNavLinkActive(link.href);
                 return (
                   <Link
                     key={link.href}
                     href={link.href}
-                    onClick={() => closeAll() }
+                    onClick={() => closeAll()}
                     aria-current={active ? "page" : undefined}
-                    className={`font-serif text-2xl ${
+                    className={`flex items-center justify-between py-3.5 font-serif text-xl transition-colors ${
                       active
-                        ? "text-neutral-900 underline underline-offset-8"
-                        : "text-neutral-900"
+                        ? "text-neutral-900 font-medium"
+                        : "text-neutral-700 hover:text-neutral-900"
                     }`}
                   >
-                    {link.label}
+                    <span>{link.label}</span>
+                    {active ? (
+                      <span className="h-1.5 w-1.5 rounded-full bg-neutral-900" aria-hidden="true" />
+                    ) : null}
                   </Link>
                 );
               })}
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen("mobile", false);
-                  resetSearch();
-                  setOpen("search", true);
-                }}
-                className="flex items-center gap-3 text-base text-neutral-700"
-              >
-                <SearchIcon className="h-5 w-5" />
-                Search
-              </button>
             </div>
-            <p className="mt-auto text-xs uppercase tracking-[0.3em] text-neutral-400">
-              Casual Luxury
+            <button
+              type="button"
+              onClick={() => {
+                setOpen("mobile", false);
+                resetSearch();
+                setOpen("search", true);
+              }}
+              className="mt-6 flex w-full items-center justify-center gap-2.5 rounded-lg border border-neutral-200 bg-neutral-50 px-4 py-3 text-sm font-medium text-neutral-800 transition-colors hover:border-neutral-900 hover:bg-white"
+            >
+              <SearchIcon className="h-4 w-4" />
+              Search collection
+            </button>
+            <p className="mt-auto border-t border-neutral-100 pt-4 text-center text-[11px] uppercase tracking-[0.28em] text-neutral-400">
+              Casual Luxury · Casablanca
             </p>
           </nav>
         </div>
       ) : null}
 
-      {isOpen("cart") ? (
+      {cartPresence.rendered ? (
         <div ref={cartContainerRef} className="fixed inset-0 z-[55]">
           <button
             type="button"
@@ -506,7 +553,7 @@ export default function Header() {
             aria-hidden="true"
             tabIndex={-1}
             onClick={() => setOpen("cart", false)}
-            className="cart-backdrop-enter absolute inset-0 bg-black/45 backdrop-blur-[2px]"
+            className={`${cartPresence.exiting ? "cart-backdrop-exit" : "cart-backdrop-enter"} absolute inset-0 bg-black/45 backdrop-blur-[2px]`}
           />
           <div
             ref={cartDialogRef}
@@ -514,7 +561,7 @@ export default function Header() {
             aria-modal="true"
             aria-label="Shopping cart"
             tabIndex={-1}
-            className="cart-drawer-enter absolute inset-y-0 right-0 flex h-full w-full max-w-md flex-col border-l border-neutral-200 bg-white shadow-2xl"
+            className={`${cartPresence.exiting ? "cart-drawer-exit" : "cart-drawer-enter"} absolute inset-y-0 right-0 flex h-full w-full max-w-md flex-col border-l border-neutral-200 bg-white shadow-2xl`}
           >
             <div className="flex items-center justify-between border-b border-neutral-200 px-6 py-5">
               <div className="flex items-baseline gap-2.5">
